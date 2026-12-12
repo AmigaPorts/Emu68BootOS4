@@ -1,0 +1,488 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "loader.h"
+#include <assert.h>
+#include <stdlib.h>
+#include <string.h>
+
+static void checkLayout(const char* text, const char* label, bool valid)
+{
+    FILE* file = tmpfile();
+    assert(file);
+    fputs(text, file);
+    rewind(file);
+
+    struct Layout layout = {0};
+    assert(readLayout(file, label, &layout) == valid);
+
+    if (valid) {
+        assert(!strcmp(layout.kernel->path, "My Kernel"));
+        assert(!strcmp(layout.first->path, "one"));
+        assert(!strcmp(layout.first->next->path, "two"));
+        assert(!layout.first->next->next);
+    }
+
+    freeLayout(&layout);
+    assert(!layout.first && !layout.kernel);
+    fclose(file);
+}
+
+static void put32(uint8_t* p, uint32_t value)
+{
+    p[0] = value >> 24;
+    p[1] = value >> 16;
+    p[2] = value >> 8;
+    p[3] = value;
+}
+
+static uint32_t get32(const uint8_t* p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static void checkModules(void)
+{
+    FILE* file = tmpfile();
+    assert(file);
+    fputs("LABEL Main\nEXEC Kickstart/kernel\nMODULE board.card\nMODULE settings", file);
+    rewind(file);
+
+    struct Layout layout = {0};
+    assert(readLayout(file, "Main", &layout));
+    fclose(file);
+
+    struct BootArea area = {0};
+    uint8_t bytes[64] = {0};
+    uint8_t table[230 * 4] = {0};
+    layout.memory.data = (struct Region){.start = table, .capacity = sizeof(table)};
+    uint32_t base = (uint32_t)(uintptr_t)bytes;
+    layout.kernel->image = (struct Image){
+        .start = bytes, .rodata = bytes + 12, .data = bytes + 20, .size = 24, .text_size = 12, .rodata_size = 8};
+    layout.first->image = (struct Image){.start = bytes + 24, .data = bytes + 24, .size = 32, .format = IMAGE_HUNK};
+
+    assert(!prepareModules(&layout, &area));
+    assert(!layout.table && !get32(area.module_array) && !get32(area.module_count));
+
+    layout.first->next->image =
+        (struct Image){.start = bytes + 56, .data = bytes + 56, .size = 8, .format = IMAGE_DATA};
+    assert(prepareModules(&layout, &area));
+    assert(!prepareModules(&layout, &area));
+    assert(get32(area.kernel_module_list) == (uint32_t)(uintptr_t)layout.table);
+    assert(get32(area.module_array) == get32(area.kernel_module_list));
+    assert(get32(area.module_count) == 3);
+
+    // Check the actual wire offsets, independently of the C member names.
+    uint8_t expected[230 * 4] = {0};
+    memcpy(expected, "Kickstart/kernel", 16);
+    put32(expected + 192, base + 12);
+    put32(expected + 196, 8);
+    put32(expected + 202, 12);
+    put32(expected + 206, 4);
+    put32(expected + 210, base);
+    put32(expected + 214, base + 20);
+    memcpy(expected + 230, "board.card", 10);
+    expected[230 + 201] = 1;
+    put32(expected + 230 + 206, 32);
+    put32(expected + 230 + 214, base + 24);
+    memcpy(expected + 460, "settings", 8);
+    expected[460 + 201] = 2;
+    put32(expected + 460 + 206, 8);
+    put32(expected + 460 + 214, base + 56);
+    assert(!memcmp(layout.table, expected, sizeof(expected)));
+    freeLayout(&layout);
+
+    file = tmpfile();
+    assert(file);
+    fprintf(file, "LABEL Main\nEXEC %0192d", 0);
+    rewind(file);
+    assert(readLayout(file, "Main", &layout));
+    fclose(file);
+    layout.memory.data = (struct Region){.start = table, .capacity = sizeof(table)};
+    layout.kernel->image = (struct Image){.start = bytes, .size = sizeof(bytes), .text_size = sizeof(bytes)};
+    assert(!prepareModules(&layout, &area));
+    assert(!layout.table);
+    freeLayout(&layout);
+}
+
+static void checkMemory(void)
+{
+    struct BootMemory memory = {0};
+    struct Image first = {.size = 108, .text_size = 64, .rodata_size = 32};
+    struct Image second = {.size = 80, .text_size = 64};
+    struct Image hunk = {.size = 128, .format = IMAGE_HUNK};
+
+    assert(!planMemory(&memory, 3));
+    assert(placeImage(&memory, &first, 32));
+    assert(placeImage(&memory, &second, 64));
+    assert(placeImage(&memory, &hunk, 32));
+    assert(!first.start && !second.start && !hunk.start);
+    assert(memory.text.used == 128 && memory.rodata.used == 32 && memory.data.used == 224);
+    assert(!planMemory(&memory, SIZE_MAX));
+    assert(planMemory(&memory, 3) && !planMemory(&memory, 3));
+
+    uint8_t* block = calloc(1, memory.bytes + 2);
+    assert(block);
+    block[0] = block[memory.bytes + 1] = 0xa5;
+    assert(!bindMemory(&memory, block + 1, memory.bytes - 1));
+    assert(bindMemory(&memory, block + 1, memory.bytes));
+    assert(!bindMemory(&memory, block + 1, memory.bytes));
+
+    assert(placeImage(&memory, &first, 32));
+    assert(placeImage(&memory, &second, 64));
+    assert(placeImage(&memory, &hunk, 32));
+    assert(!((uintptr_t)first.start & (memory.text.capacity - 1)));
+    assert(second.start == first.start + 64);
+    assert(first.rodata == first.start + memory.text.capacity);
+    assert(first.data == first.rodata + memory.rodata.capacity);
+    assert(second.data == first.data + 64 && hunk.start == first.data + 96);
+    assert(!reserveTable(&memory, UINT32_MAX));
+    assert((uint8_t*)reserveTable(&memory, 3) == first.data + 224);
+
+    struct BootArea area = {0};
+    struct Kernel kernel = {.boot_area = &area, .rodata_size = first.rodata};
+    assert(!setChipMemory(NULL, 0, 0x200000));
+    assert(!setChipMemory(&area, 0x10008, 0x200000));
+    assert(!setChipMemory(&area, 0, 0x10000));
+    assert(!get32(area.chip_low) && !get32(area.chip_high));
+    assert(setChipMemory(&area, 0x10000, 0x80000));
+    assert(get32(area.chip_low) == 0x10000 && get32(area.chip_high) == 0x80000);
+    assert(setChipMemory(&area, 0x400, 0x200000));
+    assert(!setChipMemory(&area, 0x400000, 0x800000));
+    assert(finishMemory(&memory, &kernel));
+    assert(get32((uint8_t*)&area + 36) == 0x10000 && get32((uint8_t*)&area + 40) == 0x200000);
+    assert(get32(area.text_low) == (uint32_t)(uintptr_t)first.start);
+    assert(get32(area.text_size) == 512 * 1024);
+    assert(get32(area.data_size) == 128 * 1024);
+    assert(get32(first.rodata) == 65536);
+    assert(block[0] == 0xa5 && block[memory.bytes + 1] == 0xa5);
+    free(block);
+
+    memory = (struct BootMemory){0};
+    memory.text.used = 8 * 1024 * 1024 + 1;
+    assert(!planMemory(&memory, 1));
+    memory.text.used = 8 * 1024 * 1024;
+    memory.data.used = UINT32_MAX;
+    assert(!planMemory(&memory, 1));
+    memory.data.used = 0;
+    memory.rodata.used = UINT32_MAX;
+    assert(!planMemory(&memory, 1));
+    memory.rodata.used = 0;
+    assert(planMemory(&memory, 1));
+}
+
+static void checkHunk(void)
+{
+    // Code points to data and BSS. Data points back to the code.
+    const uint32_t words[] = {1011, 0, 3, 0, 2, 3, 1, 2, 1001, 3, 0x12340000, 0x00025678, 4, 1004, 1, 1, 2, 0, 1015,
+        0x00010002, 0x00080000, 1010, 1002, 1, 6, 1020, 0x00010000, 0, 1010, 1003, 2, 1010};
+    uint8_t bytes[sizeof(words)];
+    for (size_t i = 0; i < sizeof(words) / 4; ++i) {
+        put32(bytes + i * 4, words[i]);
+    }
+
+    struct Module module = {.bytes = bytes, .size = sizeof(bytes)};
+    assert(loadHunk(&module));
+    assert(!loadHunk(&module));
+
+    uint8_t* start = module.image.start;
+    uint32_t base = (uint32_t)(uintptr_t)start;
+    assert(!(base & 31) && module.image.size == 96 && module.image.relocations == 3);
+    assert(get32(start + 2) == base + 34 && get32(start + 8) == base + 68);
+    assert(get32(start + 32) == base + 6);
+    assert(start[0] == 0x12 && start[1] == 0x34 && start[6] == 0x56 && start[7] == 0x78);
+    for (size_t i = 12; i < module.image.size; ++i) {
+        if (i < 32 || i >= 36) {
+            assert(!start[i]);
+        }
+    }
+
+    free(module.image.allocation);
+    module.image = (struct Image){0};
+    for (module.size = 0; module.size < sizeof(bytes); ++module.size) {
+        assert(!loadHunk(&module) && !module.image.allocation);
+    }
+
+    const struct {
+        unsigned word;
+        uint32_t value;
+    } invalid[] = {{0, 0}, {1, 1}, {2, 0}, {3, 1}, {4, 3}, {5, UINT32_MAX}, {8, 999}, {9, 4}, {15, 3}, {16, 9},
+        {19, 0x00010003}, {20, 0x00090000}, {31, 0}};
+
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        unsigned word = invalid[i].word;
+        put32(bytes + word * 4, invalid[i].value);
+        assert(!loadHunk(&module) && !module.image.allocation);
+        put32(bytes + word * 4, words[word]);
+    }
+}
+
+static void record(uint8_t* p, uint32_t location, unsigned symbol, unsigned type, int32_t addend)
+{
+    put32(p, location);
+    put32(p + 4, (symbol << 8) | type);
+    put32(p + 8, addend);
+}
+
+static void checkElf(uint32_t address)
+{
+    // One code section, one zero-filled section, three symbols and seven RELA records.
+    uint8_t elf[416] = {
+        127, 'E', 'L', 'F', 1, 2, 1, [17] = 2, [19] = 20, [23] = 1, [35] = 52, [41] = 52, [47] = 40, [49] = 5};
+    uint8_t* text = elf + 92;
+    uint8_t* bss = text + 40;
+    uint8_t* symtab = bss + 40;
+    uint8_t* rela = symtab + 40;
+    uint8_t* code = elf + 252;
+    uint8_t* symbols = code + 32;
+    uint8_t* records = symbols + 48;
+
+    put32(elf + 24, address + 4);
+    put32(text + 4, 1);
+    put32(text + 8, 6);
+    put32(text + 12, address);
+    put32(text + 16, 252);
+    put32(text + 20, 32);
+    put32(text + 32, 4);
+    put32(bss + 4, 8);
+    put32(bss + 8, 3);
+    put32(bss + 12, address * 2);
+    put32(bss + 20, 16);
+    put32(bss + 32, 32);
+    put32(symtab + 4, 2);
+    put32(symtab + 16, 284);
+    put32(symtab + 20, 48);
+    put32(symtab + 36, 16);
+    put32(rela + 4, 4);
+    put32(rela + 16, 332);
+    put32(rela + 20, 84);
+    put32(rela + 24, 3);
+    put32(rela + 28, 1);
+    put32(rela + 36, 12);
+
+    put32(symbols + 20, address * 2 + 4);
+    symbols[31] = 2;
+    put32(symbols + 36, 0x12348001);
+    symbols[46] = 0xff;
+    symbols[47] = 0xf1;
+    put32(code + 12, 0x4bfffffd);
+    put32(code + 16, 0x41820001);
+    record(records, address, 1, 1, -4);
+    record(records + 12, address + 4, 2, 4, 0);
+    record(records + 24, address + 6, 2, 5, 0);
+    record(records + 36, address + 8, 2, 6, 0);
+    record(records + 48, address + 12, 1, 10, 0);
+    record(records + 60, address + 16, 1, 11, -32);
+    record(records + 72, address + 20, 1, 26, 0);
+
+    struct Module module = {.bytes = elf, .size = sizeof(elf)};
+
+    assert(loadElf(&module));
+    uint8_t* start = module.image.start;
+    assert(!((uintptr_t)start & 31));
+    assert(module.image.entry == start + 4);
+    assert(module.image.size == 48 && module.image.relocations == 7);
+    assert(module.image.text_size == 32 && !module.image.rodata_size);
+    assert(get32(start) == (uint32_t)(uintptr_t)(start + 32));
+    assert(get32(start + 4) == 0x80011234);
+    assert(get32(start + 8) == 0x12350000);
+    assert(get32(start + 12) == 0x48000019);
+    assert(get32(start + 16) == 0x4182fff5);
+    assert(get32(start + 20) == 16);
+    assert(!memcmp(start + 32, (uint8_t[16]){0}, 16));
+    assert(!loadElf(&module));
+    free(module.image.allocation);
+    module.image = (struct Image){0};
+
+    // The production path relocates between nonadjacent code and writable
+    // ranges, even when both ELF sections have the same link address.
+    struct BootMemory memory = {0};
+    module.memory = &memory;
+    assert(loadElf(&module) && !module.image.start);
+    assert(planMemory(&memory, 1));
+    uint8_t* block = calloc(1, memory.bytes);
+    assert(block && bindMemory(&memory, block, memory.bytes));
+    // The test REL14 used a short displacement into the adjacent section.
+    // It must fail once that section moves outside the branch's reach.
+    struct BootMemory fresh = memory;
+    assert(!loadElf(&module));
+    memory = fresh;
+    memset(block, 0, memory.bytes);
+    record(records + 60, address + 16, 1, 11, -(int32_t)memory.text.capacity);
+    assert(loadElf(&module));
+    record(records + 60, address + 16, 1, 11, -32);
+    start = module.image.start;
+    assert(start == memory.text.start && module.image.data == memory.data.start);
+    assert(module.image.entry == start + 4 && module.image.relocations == 7);
+    assert(get32(start) == (uint32_t)(uintptr_t)memory.data.start);
+    assert(get32(start + 16) == 0x4182fff5);
+    assert(get32(start + 20) == memory.text.capacity - 16);
+    assert(!memcmp(memory.data.start, (uint8_t[16]){0}, 16));
+    assert(!module.image.allocation);
+    free(block);
+    module.memory = NULL;
+    module.image = (struct Image){0};
+
+    for (size_t size = 0; size < sizeof(elf); ++size) {
+        module.size = size;
+        assert(!loadElf(&module));
+        assert(!module.image.allocation);
+    }
+
+    module.size = sizeof(elf);
+    record(records, address + 30, 1, 1, 0);
+    assert(!loadElf(&module));
+    record(records, address, 3, 1, 0);
+    assert(!loadElf(&module));
+    record(records, address, 1, 255, 0);
+    assert(!loadElf(&module));
+    record(records, address, 1, 11, 32768);
+    assert(!loadElf(&module));
+    record(records, address, 1, 10, 1);
+    assert(!loadElf(&module));
+    record(records, address, 1, 1, 0);
+    put32(rela + 24, 5);
+    assert(!loadElf(&module));
+    put32(rela + 24, 3);
+    put32(bss + 32, 3);
+    assert(!loadElf(&module));
+}
+
+static void checkKernel(void)
+{
+    // Both text and data start at zero in the Classic kernel's section headers.
+    static const char names[] = "\0HAL_start\0HAL_BootArea\0reset_vector\0reset_vector_end\0"
+                                "HAL_serial_putchar\0HAL_serial_getchar\0BA_SIZE\0BA_CHIPHIGH";
+    uint8_t elf[396 + sizeof(names)] = {
+        127, 'E', 'L', 'F', 1, 2, 1, [17] = 2, [19] = 20, [23] = 1, [35] = 52, [41] = 52, [47] = 40, [49] = 5};
+    uint8_t* text = elf + 92;
+    uint8_t* data = text + 40;
+    uint8_t* symtab = data + 40;
+    uint8_t* strtab = symtab + 40;
+    uint8_t* symbols = elf + 268;
+
+    put32(text + 4, 1);
+    put32(text + 8, 6);
+    put32(text + 16, 252);
+    put32(text + 20, 12);
+    put32(data + 4, 8);
+    put32(data + 8, 3);
+    put32(data + 16, 264);
+    put32(data + 20, sizeof(struct BootArea));
+    put32(symtab + 4, 2);
+    put32(symtab + 16, 268);
+    put32(symtab + 20, 128);
+    put32(symtab + 24, 4);
+    put32(symtab + 36, 16);
+    put32(strtab + 4, 3);
+    put32(strtab + 16, 396);
+    put32(strtab + 20, sizeof(names));
+    memcpy(elf + 396, names, sizeof(names));
+
+    unsigned name = 1;
+    for (unsigned i = 1; i <= 7; ++i) {
+        uint8_t* symbol = symbols + 16 * i;
+
+        put32(symbol, name);
+        symbol[12] = 0x10;
+        symbol[15] = i == 2 ? 2 : 1;
+        name += strlen(names + name) + 1;
+    }
+
+    put32(symbols + 52, 4);
+    put32(symbols + 68, 12);
+    put32(symbols + 84, 4);
+    put32(symbols + 100, 8);
+    put32(symbols + 116, 340);
+    symbols[124] = 0;
+    symbols[126] = 0xff;
+    symbols[127] = 0xf1;
+
+    struct Module module = {.bytes = elf, .size = sizeof(elf)};
+    struct Kernel kernel = {0};
+
+    assert(loadKernel(&module, &kernel));
+    assert((uint8_t*)kernel.boot_area == module.image.start + 12);
+    assert(kernel.reset_vector == module.image.start + 4 && kernel.reset_size == 8);
+
+    uint8_t* area = (uint8_t*)kernel.boot_area;
+    uint32_t base = (uint32_t)(uintptr_t)module.image.start;
+    char command[257];
+
+    memset(command, 'x', sizeof(command) - 1);
+    command[256] = 0;
+    memset(area, 0x5a, sizeof(struct BootArea));
+    assert(!prepareBootArea(&kernel, 0, "test"));
+    assert(!prepareBootArea(&kernel, 709379, command));
+    for (unsigned i = 0; i < sizeof(struct BootArea); ++i) {
+        assert(area[i] == 0x5a);
+    }
+
+    command[255] = 0;
+    assert(prepareBootArea(&kernel, 709379, command));
+    assert(get32(area) == base);
+    assert(get32(area + 4) == base + 4);
+    assert(get32(area + 8) == base + 8);
+    assert(get32(area + 12) == 0x5a5a5a5a);
+    assert(get32(area + 16) == 709379);
+    assert(!memcmp(area + 72, command, 256));
+    assert(get32(area + 328) == 0x5a5a5a5a);
+    assert(prepareBootArea(&kernel, 709379, ""));
+    assert(area[72] == 0);
+
+    free(module.image.allocation);
+    module.image = (struct Image){0};
+
+    put32(symbols + 116, 344);
+    assert(!loadKernel(&module, &kernel));
+    uint32_t size_name = get32(symbols + 112);
+    put32(symbols + 112, name);
+    put32(symbols + 116, 36);
+    assert(!loadKernel(&module, &kernel));
+    put32(symbols + 116, 40);
+    assert(loadKernel(&module, &kernel));
+    free(module.image.allocation);
+    module.image = (struct Image){0};
+    put32(symbols + 112, size_name);
+    put32(symbols + 116, 340);
+    put32(data + 20, 339);
+    assert(!loadKernel(&module, &kernel));
+    put32(data + 20, 340);
+    symbols[95] = 2;
+    assert(!loadKernel(&module, &kernel));
+    symbols[95] = 1;
+    put32(symbols + 68, 4);
+    assert(!loadKernel(&module, &kernel));
+    put32(symbols + 68, 12);
+    put32(symbols + 20, 4);
+    assert(!loadKernel(&module, &kernel));
+    put32(symbols + 20, 0);
+    put32(data + 8, 2);
+    assert(!loadKernel(&module, &kernel));
+    put32(data + 8, 3);
+    put32(strtab + 20, name - 1);
+    assert(!loadKernel(&module, &kernel));
+    put32(strtab + 20, sizeof(names));
+    put32(symbols + 32, sizeof(names));
+    assert(!loadKernel(&module, &kernel));
+    put32(symtab + 24, 5);
+    assert(!loadKernel(&module, &kernel));
+    assert(!module.image.allocation);
+}
+
+int main(void)
+{
+    checkLayout("LABEL Other\nEXEC ignored\n\nLABEL Main\r\nEXEC My Kernel\r\n; comment\n"
+                "MODULE one ; inline\nMODULE\ttwo\n\nLABEL Last\nEXEC ignored",
+        "main", true);
+    checkLayout("LABEL Main\nEXEC x\nEXEC y", "Main", false);
+    checkLayout("LABEL Main\nMODULE y", "Main", false);
+    checkLayout("LABEL Main\nEXEC x\nMODULE", "Main", false);
+    checkLayout("LABEL Main\nEXEC x\n\nLABEL Main\nEXEC y", "Main", false);
+    checkLayout("LABEL Other\nEXEC x", "Main", false);
+    checkElf(0);
+    checkElf(0x1000000);
+    checkKernel();
+    checkHunk();
+    checkModules();
+    checkMemory();
+    return 0;
+}

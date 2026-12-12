@@ -1,0 +1,192 @@
+// SPDX-License-Identifier: MPL-2.0
+#include "bytes.h"
+#include "loader.h"
+#include <stdlib.h>
+#include <string.h>
+#include <strings.h>
+
+_Static_assert(sizeof(struct BootModule) == 230, "Classic module table stride");
+
+static bool describeModule(struct BootModule* entry, const struct Module* module)
+{
+    const struct Image* image = &module->image;
+    size_t length = strlen(module->path);
+
+    if (!length || length >= sizeof(entry->name) || !image->start || !image->size || image->text_size > image->size ||
+        image->rodata_size > image->size - image->text_size) {
+        return false;
+    }
+
+    uint32_t data_offset = image->text_size + image->rodata_size;
+
+    if ((image->rodata_size && !image->rodata) || (image->size > data_offset && !image->data)) {
+        return false;
+    }
+
+    memcpy(entry->name, module->path, length + 1);
+    write16(entry->flags, image->format);
+    if (image->text_size) {
+        write32(entry->text, (uint32_t)(uintptr_t)image->start);
+        write32(entry->text_size, image->text_size);
+    }
+
+    if (image->rodata_size) {
+        write32(entry->rodata, (uint32_t)(uintptr_t)image->rodata);
+        write32(entry->rodata_size, image->rodata_size);
+    }
+
+    if (image->size > data_offset) {
+        write32(entry->data, (uint32_t)(uintptr_t)image->data);
+        write32(entry->data_size, image->size - data_offset);
+    }
+
+    return true;
+}
+
+bool prepareModules(struct Layout* layout, struct BootArea* area)
+{
+    if (!area || !layout->kernel || layout->table) {
+        return false;
+    }
+
+    // Include EXEC and leave one zero entry after the last MODULE.
+    size_t count = 1;
+    for (const struct Module* module = layout->first; module; module = module->next) {
+        if (++count >= UINT32_MAX / sizeof(struct BootModule)) {
+            return false;
+        }
+    }
+
+    uint32_t previous = layout->memory.data.used;
+    struct BootModule* table = reserveTable(&layout->memory, count);
+    if (!table) {
+        return false;
+    }
+
+    size_t index = 0;
+    const struct Module* module = layout->kernel;
+    while (module) {
+        if (!describeModule(&table[index], module)) {
+            layout->memory.data.used = previous;
+            return false;
+        }
+
+        ++index;
+        module = module == layout->kernel ? layout->first : module->next;
+    }
+
+    layout->table = table;
+    write32(area->kernel_module_list, (uint32_t)(uintptr_t)table);
+    write32(area->module_array, (uint32_t)(uintptr_t)table);
+    write32(area->module_count, count);
+    return true;
+}
+
+static struct Module* newModule(const char* path)
+{
+    size_t length = strlen(path) + 1;
+    struct Module* module = calloc(1, sizeof(*module) + length);
+
+    if (module) {
+        memcpy(module->path, path, length);
+    }
+
+    return module;
+}
+
+void freeLayout(struct Layout* layout)
+{
+    struct Module* module = layout->first;
+
+    if (layout->kernel) {
+        layout->kernel->next = module;
+        module = layout->kernel;
+    }
+
+    while (module) {
+        struct Module* next = module->next;
+
+        free(module->image.allocation);
+        free(module->bytes);
+        free(module);
+        module = next;
+    }
+
+    *layout = (struct Layout){0};
+}
+
+bool readLayout(FILE* file, const char* label, struct Layout* layout)
+{
+    struct Module** tail = &layout->first;
+    bool selected = false;
+    bool found = false;
+    char line[1024];
+
+    while (fgets(line, sizeof(line), file)) {
+        if (!strchr(line, '\n') && !feof(file)) {
+            return false;
+        }
+
+        char* key = line + strspn(line, " \t");
+
+        if (*key == ';') {
+            continue;
+        }
+
+        key[strcspn(key, ";\r\n")] = 0;
+        size_t length = strlen(key);
+
+        while (length && (key[length - 1] == ' ' || key[length - 1] == '\t')) {
+            key[--length] = 0;
+        }
+
+        if (!length) {
+            selected = false;
+            continue;
+        }
+
+        char* path = key + strcspn(key, " \t");
+        if (*path) {
+            *path++ = 0;
+            path += strspn(path, " \t");
+        }
+
+        if (!strcasecmp(key, "LABEL")) {
+            selected = !strcasecmp(path, label);
+            if (selected && found) {
+                return false;
+            }
+            found |= selected;
+            continue;
+        }
+
+        if (!selected) {
+            continue;
+        }
+
+        if (!*path) {
+            return false;
+        }
+
+        if (!strcasecmp(key, "EXEC")) {
+            if (layout->kernel) {
+                return false;
+            }
+
+            layout->kernel = newModule(path);
+            if (!layout->kernel) {
+                return false;
+            }
+        } else if (!strcasecmp(key, "MODULE")) {
+            *tail = newModule(path);
+            if (!*tail) {
+                return false;
+            }
+            tail = &(*tail)->next;
+        } else {
+            return false;
+        }
+    }
+
+    return !ferror(file) && layout->kernel;
+}
