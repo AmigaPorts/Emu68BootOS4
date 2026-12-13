@@ -119,7 +119,7 @@ bool planMemory(struct BootMemory* memory, size_t entries)
 // the MMU workspace preceding its instructions, must fit in one data BAT.
 bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t upper, struct FastBank* bank)
 {
-    enum { MIB = 1024 * 1024, BAT = 128 * MIB, HASH_TABLE = 8 * MIB };
+    enum { MIB = 1024 * 1024, BAT = 128 * MIB, HASH_TABLE = 8 * MIB, IO_BASE = 0xf0000000U };
 
     if (!memory->bytes || !bank || lower >= upper) {
         return false;
@@ -133,7 +133,8 @@ bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t uppe
 
     // The Classic HAL reserves 256..512 MiB for executable mappings.
     // Intersect each remaining BAT with this actual Exec free chunk.
-    for (uint32_t base = BAT; base < 0xf0000000U && base < upper; base += BAT) {
+    uint32_t end = (upper < IO_BASE ? upper : IO_BASE) & ~(GRANULE - 1U);
+    for (uint32_t base = BAT; base < end; base += BAT) {
         if (base + BAT <= lower || (base >= 256 * MIB && base < 512 * MIB)) {
             continue;
         }
@@ -145,8 +146,10 @@ bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t uppe
             return false;
         }
 
-        uint32_t end = (upper < base + BAT ? upper : base + BAT) & ~(GRANULE - 1U);
-        if (start >= end || end - start <= HASH_TABLE + text) {
+        // Only the startup allocation must fit the initial BAT. The Classic
+        // page allocator takes physical pages from the rest of the same chunk.
+        uint32_t early_end = end < base + BAT ? end : base + BAT;
+        if (start >= early_end || early_end - start <= HASH_TABLE + text) {
             continue;
         }
 
@@ -160,9 +163,9 @@ bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t uppe
             }
         }
 
-        uint32_t available = end - start - HASH_TABLE - text;
-        if (available > pool) {
-            *bank = (struct FastBank){start, start + HASH_TABLE, end, pool - data, available - pool};
+        uint32_t kernel = HASH_TABLE + text + pool;
+        if (early_end - start > kernel) {
+            *bank = (struct FastBank){start, start + HASH_TABLE, end, pool - data, end - start - kernel};
             return true;
         }
     }

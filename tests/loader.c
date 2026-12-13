@@ -609,8 +609,17 @@ static void checkFastBank(void)
     assert(bank.lower == 136 * MIB && bank.text == 144 * MIB && bank.upper == 201 * MIB);
     assert(bank.kernel_size == 14 * MIB && bank.page_size == 33 * MIB);
     assert(planFastBank(&memory, 240 * MIB, 700 * MIB, &bank));
-    assert(bank.lower == 512 * MIB && bank.text == 520 * MIB && bank.upper == 640 * MIB);
-    assert(bank.kernel_size == 30 * MIB && bank.page_size == 80 * MIB);
+    assert(bank.lower == 512 * MIB && bank.text == 520 * MIB && bank.upper == 700 * MIB);
+    assert(bank.kernel_size == 30 * MIB && bank.page_size == 140 * MIB);
+
+    // Keep an identical early mapping when only the physical page pool grows.
+    assert(planFastBank(&memory, 144 * MIB, 256 * MIB, &bank));
+    assert(bank.page_size == 64 * MIB);
+    assert(planFastBank(&memory, 144 * MIB, 1024 * MIB + 123, &bank));
+    assert(bank.text == 152 * MIB && bank.upper == 1024 * MIB);
+    assert(bank.kernel_size == 30 * MIB && bank.page_size == 832 * MIB);
+    assert(planFastBank(&memory, 144 * MIB, UINT32_MAX, &bank));
+    assert(bank.upper == 0xf0000000U && bank.page_size == bank.upper - 192 * MIB);
 
     memory = (struct BootMemory){0};
     memory.text.used = 5 * MIB;
