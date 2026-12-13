@@ -118,7 +118,7 @@ static bool reserveFastBank(const struct BootMemory* memory, struct FastBank* ba
     return reserved;
 }
 
-static bool stage(struct Layout* layout, const struct FastBank* bank, const char* command_line)
+static bool stage(struct Layout* layout, const struct FastBank* bank, const char* command_line, uint8_t** resetVector)
 {
     struct Module* kernel = layout->kernel;
     struct Kernel symbols;
@@ -191,13 +191,26 @@ static bool stage(struct Layout* layout, const struct FastBank* bank, const char
     printf("Loaded %u modules (%u ELF, %u HUNK, %u data).\n", elf + hunk + data, elf, hunk, data);
     printf("Classic module table at %p including kernel.\n", (void*)layout->table);
     printf("Applied %lu PowerPC and %lu 68k relocations.\n", relocations, hunk_relocations);
+    *resetVector = symbols.reset_vector;
     return true;
 }
 
 int main(int argc, char** argv)
 {
+    bool boot = argc > 1 && !strcmp(argv[1], "--boot");
+
+    if (boot) {
+#ifdef ENABLE_PPC_HANDOFF
+        ++argv;
+        --argc;
+#else
+        puts("This build supports preflight only. Rebuild with PPC_HANDOFF_DIR to boot.");
+        return 20;
+#endif
+    }
+
     if (argc < 2 || argc > 4) {
-        puts("Usage: Emu68BootOS4 <KickLayout> [label [command-line]]");
+        puts("Usage: Emu68BootOS4 [--boot] <KickLayout> [label [command-line]]");
         return 20;
     }
 
@@ -216,6 +229,11 @@ int main(int argc, char** argv)
 
     if (!valid) {
         printf("Invalid or missing configuration '%s' in %s\n", label, argv[1]);
+#ifdef ENABLE_PPC_HANDOFF
+    } else if (boot && !openPowerPC()) {
+        puts("Cannot open powerpc.library v15 or later");
+        valid = false;
+#endif
     } else if (needsDeviceTree(&layout) && !appendDeviceTree(&layout, OpenResource("devicetree.resource"))) {
         puts("Cannot prepare emu68.dtb from devicetree.resource");
         valid = false;
@@ -227,7 +245,17 @@ int main(int argc, char** argv)
             if (reserveFastBank(&layout.memory, &bank)) {
                 uint32_t payload = bank.upper - bank.text - bank.kernel_size - bank.page_size;
                 memset((void*)bank.text, 0, payload);
-                valid = bindMemory(&layout.memory, (void*)bank.text, payload) && stage(&layout, &bank, command_line);
+                uint8_t* resetVector;
+                valid = bindMemory(&layout.memory, (void*)bank.text, payload) &&
+                    stage(&layout, &bank, command_line, &resetVector);
+
+#ifdef ENABLE_PPC_HANDOFF
+                if (valid && boot) {
+                    startPowerPC(resetVector);
+                    valid = false;
+                }
+#endif
+
                 FreeMem((APTR)bank.lower, bank.upper - bank.lower);
             } else {
                 puts("No contiguous Fast RAM bank fits the Classic memory layout");
@@ -237,6 +265,12 @@ int main(int argc, char** argv)
     }
 
     freeLayout(&layout);
+
+#ifdef ENABLE_PPC_HANDOFF
+    if (boot) {
+        closePowerPC();
+    }
+#endif
 
     if (valid) {
         puts("Preflight passed. No PPC handoff performed.");

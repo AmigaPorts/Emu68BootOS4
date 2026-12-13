@@ -5,6 +5,12 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#ifdef ENABLE_PPC_HANDOFF
+bool openPowerPC(void);
+void closePowerPC(void);
+void startPowerPC(uint8_t* resetVector);
+#endif
+
 enum ImageFormat { IMAGE_ELF, IMAGE_HUNK, IMAGE_DATA };
 
 // Classic data modules contain a Resident, a terminated name and a terminated payload.

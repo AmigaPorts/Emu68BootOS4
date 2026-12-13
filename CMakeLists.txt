@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.14.0)
-project(Emu68BootOS4 LANGUAGES C VERSION 0.1)
+project(Emu68BootOS4 LANGUAGES C VERSION 0.2)
 
 set(CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(CPM-init)
@@ -8,6 +8,24 @@ get_verstring(VERSTRING)
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/install" CACHE PATH "Install path" FORCE)
+endif()
+
+set(PPC_HANDOFF_DIR "" CACHE PATH "Directory containing the PPC build's Emu68Handoff.h")
+if(AMIGAOS4 OR PPC_HANDOFF_DIR)
+    CPMAddPackage(NAME PowerPCSDK DOWNLOAD_ONLY YES)
+endif()
+
+if(AMIGAOS4)
+    add_executable(Emu68Handoff src/ppc/handoff.c)
+    target_include_directories(Emu68Handoff PRIVATE
+        "${PowerPCSDK_SOURCE_DIR}/ppc/include" "${PowerPCSDK_SOURCE_DIR}/include")
+    target_compile_options(Emu68Handoff PRIVATE -O2 -ffreestanding -fno-pic -msdata=none -Wall -Wextra -Werror)
+    target_link_options(Emu68Handoff PRIVATE -nostdlib -nostartfiles -Wl,-e,enterKernel,-Ttext,0)
+    add_custom_command(TARGET Emu68Handoff POST_BUILD
+        COMMAND ${CMAKE_OBJCOPY} -O binary -j .text "$<TARGET_FILE:Emu68Handoff>"
+        VERBATIM)
+    bin_to_header(Emu68Handoff)
+    return()
 endif()
 
 if(NOT TARGET devicetree)
@@ -20,6 +38,12 @@ target_include_directories(Emu68BootOS4 PRIVATE include/private)
 target_compile_definitions(Emu68BootOS4 PRIVATE VERSION_STRING="${VERSTRING}")
 target_compile_options(Emu68BootOS4 PRIVATE -mcrt=nix20 -Os -Wall -Wextra -Werror)
 target_link_options(Emu68BootOS4 PRIVATE -mcrt=nix20 -s)
+
+if(PPC_HANDOFF_DIR)
+    target_sources(Emu68BootOS4 PRIVATE src/handoff.c "${PPC_HANDOFF_DIR}/Emu68Handoff.h")
+    target_include_directories(Emu68BootOS4 PRIVATE "${PPC_HANDOFF_DIR}" "${PowerPCSDK_SOURCE_DIR}/include")
+    target_compile_definitions(Emu68BootOS4 PRIVATE ENABLE_PPC_HANDOFF)
+endif()
 
 add_executable(CheckData EXCLUDE_FROM_ALL tests/data.c src/data.c src/memory.c)
 target_include_directories(CheckData PRIVATE include/private)

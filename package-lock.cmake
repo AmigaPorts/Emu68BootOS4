@@ -17,3 +17,12 @@ CPMDeclarePackage(devicetree.resource
   GITHUB_REPOSITORY AmigaPorts/devicetree.resource
   EXCLUDE_FROM_ALL YES
 )
+
+# Public RunPPC and Super interfaces for the two halves of the loader.
+CPMDeclarePackage(PowerPCSDK
+  NAME PowerPCSDK
+  GITHUB_REPOSITORY michalsc/powerpc.library
+  GIT_TAG 65a35378e26111dbb28f9268b54925c5633ed2b6
+  GIT_SUBMODULES ""
+  DOWNLOAD_ONLY YES
+)
