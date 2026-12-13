@@ -59,4 +59,5 @@ add_project_info(
 add_aminet_readme_generator(Emu68BootOS4 "Emu68BootOS4.readme")
 
 install(FILES README.md LICENSE DESTINATION Emu68BootOS4)
+install(FILES examples/KickLayout-PC DESTINATION Emu68BootOS4/examples)
 install(TARGETS Emu68BootOS4 RUNTIME DESTINATION C)

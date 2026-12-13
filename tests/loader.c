@@ -26,6 +26,29 @@ static void checkLayout(const char* text, const char* label, bool valid)
     fclose(file);
 }
 
+static void checkExample(void)
+{
+    FILE* file = fopen("examples/KickLayout-PC", "r");
+    assert(file);
+
+    struct Layout layout = {0};
+    assert(readLayout(file, "Default", &layout));
+    fclose(file);
+
+    // A blank line terminates a label, even between groups of modules.
+    assert(!strcmp(layout.kernel->path, "Kickstart/kernel"));
+    assert(layout.first && !strcmp(layout.first->path, "Kickstart/petunia.library.kmod"));
+    assert(needsDeviceTree(&layout));
+
+    const struct Module* last = layout.first;
+    while (last->next) {
+        last = last->next;
+    }
+
+    assert(!strcmp(last->path, "UT0:virtiogfx.card"));
+    freeLayout(&layout);
+}
+
 static void checkDataModule(void)
 {
     struct Layout layout = {0};
@@ -645,6 +668,7 @@ static void checkFastBank(void)
 
 int main(void)
 {
+    checkExample();
     checkLayout("LABEL Other\nEXEC ignored\n\nLABEL Main\r\nEXEC My Kernel\r\n; comment\n"
                 "MODULE one ; inline\nMODULE\ttwo\n\nLABEL Last\nEXEC ignored",
         "main", true);

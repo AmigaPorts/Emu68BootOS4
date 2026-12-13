@@ -1,0 +1,75 @@
+; SPDX-License-Identifier: MPL-2.0
+; AmigaOS 4.1 Final Edition Classic, Q35 with SATA and VirtIO VGA.
+; Run from the root of your OS4 volume. Replace UT0: with the partition
+; containing this file, diskboot.config and the extra PowerPC modules.
+; Check: UT0:C/Emu68BootOS4 UT0:KickLayout-PC Default
+; Boot:  UT0:C/Emu68BootOS4 --boot UT0:KickLayout-PC Default
+;
+LABEL Default
+EXEC Kickstart/kernel
+;
+; Classic system modules
+MODULE Kickstart/petunia.library.kmod
+MODULE Kickstart/bootimage
+MODULE Kickstart/bootmenu.kmod
+MODULE Kickstart/con-handler.kmod
+MODULE Kickstart/console.device.kmod
+MODULE Kickstart/dos.library.kmod
+MODULE Kickstart/elf.library.kmod
+MODULE Kickstart/env-handler.kmod
+MODULE Kickstart/gadtools.library.kmod
+MODULE Kickstart/graphics.library.kmod
+MODULE Kickstart/hunk.library.kmod
+MODULE Kickstart/input.device.kmod
+MODULE Kickstart/intuition.library.kmod
+MODULE Kickstart/keymap.library.kmod
+MODULE Kickstart/layers.library.kmod
+MODULE Kickstart/newlib.library.kmod
+MODULE Kickstart/nonvolatile.library.kmod
+MODULE Kickstart/ram-handler.kmod
+MODULE Kickstart/ramdrive.device.kmod
+MODULE Kickstart/ramlib.kmod
+MODULE Kickstart/shell.kmod
+MODULE Kickstart/strap.kmod
+MODULE Kickstart/timer.device.kmod
+;
+; Configure diskboot.config for the OS4 partition on sata.device.
+MODULE Kickstart/CDFileSystem
+MODULE UT0:diskboot.config
+MODULE Kickstart/diskboot.kmod
+MODULE Kickstart/FastFileSystem
+MODULE Kickstart/FileSystem.resource.kmod
+MODULE Kickstart/diskcache.library.kmod
+MODULE Kickstart/SmartFileSystem
+MODULE Kickstart/JXFileSystem
+;
+; Classic resources and graphics
+MODULE Kickstart/battclock.resource.kmod
+MODULE Kickstart/battmem.resource.kmod
+MODULE Kickstart/cia.resource.kmod
+MODULE Kickstart/disk.resource.kmod
+MODULE Kickstart/gameport.device.kmod
+MODULE Kickstart/graphics68k.kmod
+MODULE Kickstart/keyboard.device.kmod
+MODULE Kickstart/misc.resource.kmod
+MODULE Kickstart/potgo.resource.kmod
+MODULE Kickstart/trackdisk.device.kmod
+MODULE Kickstart/rtg.library
+MODULE Kickstart/p96Config
+;
+; OS4 USB stack. Add the host controller driver for your machine.
+MODULE Kickstart/usbresource.library
+MODULE Kickstart/usbsys.device
+MODULE Kickstart/hub.usbfd
+MODULE Kickstart/bootkeyboard.usbfd
+MODULE Kickstart/bootmouse.usbfd
+MODULE Kickstart/massstorage.usbfd
+;
+; PC drivers. Emu68BootOS4 supplies emu68.dtb for devicetree.resource.
+MODULE UT0:PCDisplay.kmod
+MODULE UT0:devicetree.resource.kmod
+MODULE UT0:interrupt.library.kmod
+MODULE UT0:pcie.library.kmod
+MODULE UT0:hpet.timer.kmod
+MODULE UT0:sata.device.kmod
+MODULE UT0:virtiogfx.card
