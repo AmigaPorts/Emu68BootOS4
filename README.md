@@ -8,6 +8,10 @@ Supply your own OS files. From the root of your AmigaOS 4 volume, run
 `Emu68BootOS4 Kickstart/KickLayout-A4000 Default`. An optional final argument
 sets the kernel command line. Quote it if it contains spaces.
 
+When a layout includes `devicetree.resource.kmod`, the loader stages
+`emu68.dtb` from the running 68k `devicetree.resource`. An explicit
+`emu68.dtb` module takes precedence.
+
 Build with `amigadev/crosstools:m68k-amigaos`.
 
 ```sh

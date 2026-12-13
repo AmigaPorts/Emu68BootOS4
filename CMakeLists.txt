@@ -10,7 +10,12 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "${CMAKE_SOURCE_DIR}/install" CACHE PATH "Install path" FORCE)
 endif()
 
-add_executable(Emu68BootOS4 src/main.c src/layout.c src/elf.c src/hunk.c src/memory.c src/data.c)
+if(NOT TARGET devicetree)
+    CPMGetPackage(devicetree.resource)
+endif()
+
+add_executable(Emu68BootOS4 src/main.c src/layout.c src/elf.c src/hunk.c src/memory.c src/data.c src/tree.c)
+target_link_libraries(Emu68BootOS4 PRIVATE devicetree)
 target_include_directories(Emu68BootOS4 PRIVATE include/private)
 target_compile_definitions(Emu68BootOS4 PRIVATE VERSION_STRING="${VERSTRING}")
 target_compile_options(Emu68BootOS4 PRIVATE -mcrt=nix20 -Os -Wall -Wextra -Werror)

@@ -26,6 +26,49 @@ static void checkLayout(const char* text, const char* label, bool valid)
     fclose(file);
 }
 
+static void checkDataModule(void)
+{
+    struct Layout layout = {0};
+    uint8_t bytes[] = {0x7f, 'E', 'L', 'F', 0, 0xff};
+    char name[sizeof(layout.table->name) + 1];
+    memset(name, 'x', sizeof(name) - 1);
+    name[sizeof(name) - 1] = 0;
+
+    assert(!appendDataModule(&layout, "emu68.dtb", bytes, sizeof(bytes)));
+    FILE* file = tmpfile();
+    assert(file);
+    fputs("LABEL Main\nEXEC Kickstart/kernel\nMODULE SYS:Settings\n", file);
+    rewind(file);
+    assert(readLayout(file, "Main", &layout));
+    fclose(file);
+
+    assert(!appendDataModule(NULL, "name", bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, NULL, bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, "", bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, name, bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, "volume:name", bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, "dir/name", bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, "Kernel", bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, "settings", bytes, sizeof(bytes)));
+    assert(!appendDataModule(&layout, "name", NULL, sizeof(bytes)));
+    assert(!appendDataModule(&layout, "name", bytes, 0));
+    assert(!appendDataModule(&layout, "name", bytes, UINT32_MAX));
+    assert(!layout.first->next && !layout.first->data_only);
+
+    assert(appendDataModule(&layout, "emu68.dtb", bytes, sizeof(bytes)));
+    struct Module* tree = layout.first->next;
+    assert(tree && tree->data_only && !strcmp(tree->path, "emu68.dtb"));
+    assert(tree->size == sizeof(bytes) && !memcmp(tree->bytes, bytes, sizeof(bytes)));
+    bytes[0] = 0;
+    assert(tree->bytes[0] == 0x7f);
+    assert(!appendDataModule(&layout, "EMU68.DTB", bytes, sizeof(bytes)));
+    layout.kernel->memory = &layout.memory;
+    assert(!appendDataModule(&layout, "late", bytes, sizeof(bytes)));
+    assert(!tree->next);
+    freeLayout(&layout);
+    assert(!layout.kernel && !layout.first);
+}
+
 static void put32(uint8_t* p, uint32_t value)
 {
     p[0] = value >> 24;
@@ -122,8 +165,9 @@ static void checkMemory(void)
     uint8_t* block = calloc(1, memory.bytes + 2);
     assert(block);
     block[0] = block[memory.bytes + 1] = 0xa5;
-    assert(!bindMemory(&memory, block + 1, memory.bytes - 1));
-    assert(bindMemory(&memory, block + 1, memory.bytes));
+    uint32_t required = memory.bytes - (memory.alignment - 1) + (-(uintptr_t)(block + 1) & (memory.alignment - 1));
+    assert(!bindMemory(&memory, block + 1, required - 1));
+    assert(bindMemory(&memory, block + 1, required));
     assert(!bindMemory(&memory, block + 1, memory.bytes));
 
     assert(placeImage(&memory, &first, 32));
@@ -220,6 +264,84 @@ static void record(uint8_t* p, uint32_t location, unsigned symbol, unsigned type
     put32(p, location);
     put32(p + 4, (symbol << 8) | type);
     put32(p + 8, addend);
+}
+
+static void checkResidentElf(void)
+{
+    // A handler segment and a packed Resident in read-only storage. Their
+    // pointers must survive placing code, constants and data in separate banks.
+    uint8_t elf[508] = {
+        127, 'E', 'L', 'F', 1, 2, 1, [17] = 2, [19] = 20, [23] = 1, [35] = 52, [41] = 52, [47] = 40, [49] = 6};
+    uint8_t* symtab = elf + 52 + 4 * 40;
+    uint8_t* rela = symtab + 40;
+    uint8_t* segment = elf + 304;
+    uint8_t* symbols = elf + 360;
+    uint8_t* records = elf + 424;
+    const uint32_t flags[] = {6, 2, 3};
+    const uint32_t offsets[] = {292, 304, 356, 360};
+
+    put32(elf + 24, 0x1004);
+    for (unsigned i = 0; i < 3; ++i) {
+        uint8_t* section = elf + 52 + (i + 1) * 40;
+        uint8_t* symbol = symbols + (i + 1) * 16;
+        uint32_t address = (i + 1) * 0x1000;
+
+        put32(section + 4, 1);
+        put32(section + 8, flags[i]);
+        put32(section + 12, address);
+        put32(section + 16, offsets[i]);
+        put32(section + 20, offsets[i + 1] - offsets[i]);
+        put32(section + 32, 4);
+
+        put32(symbol + 4, address);
+        symbol[12] = 3;
+        symbol[15] = i + 1;
+    }
+
+    put32(symtab + 4, 2);
+    put32(symtab + 16, symbols - elf);
+    put32(symtab + 20, records - symbols);
+    put32(symtab + 36, 16);
+    put32(rela + 4, 4);
+    put32(rela + 16, records - elf);
+    put32(rela + 20, 7 * 12);
+    put32(rela + 24, 4);
+    put32(rela + 28, 2);
+    put32(rela + 36, 12);
+
+    put32(segment + 12, 0x4afc0000);
+    memcpy(segment + 40, "test", 5);
+    record(records, 0x2008, 1, 1, 4);
+    record(records + 12, 0x200e, 2, 1, 12);
+    record(records + 24, 0x2012, 2, 1, 52);
+    record(records + 36, 0x201a, 2, 1, 40);
+    record(records + 48, 0x201e, 2, 1, 40);
+    record(records + 60, 0x2022, 1, 1, 8);
+    record(records + 72, 0x2030, 3, 1, 0);
+
+    struct BootMemory memory = {0};
+    struct Module module = {.bytes = elf, .size = sizeof(elf), .memory = &memory};
+    assert(loadElf(&module) && !module.image.start);
+    assert(planMemory(&memory, 1));
+
+    uint8_t* block = calloc(1, memory.bytes);
+    assert(block && bindMemory(&memory, block, memory.bytes));
+    assert(loadElf(&module) && module.image.relocations == 7);
+    assert(module.image.entry == memory.text.start + 4);
+    assert(module.image.rodata == memory.rodata.start && module.image.data == memory.data.start);
+
+    segment = module.image.rodata;
+    uint8_t* resident = segment + 12;
+    assert(get32(segment + 8) == (uint32_t)(uintptr_t)module.image.entry);
+    assert(resident[0] == 0x4a && resident[1] == 0xfc);
+    assert(get32(resident + 2) == (uint32_t)(uintptr_t)resident);
+    assert(get32(resident + 6) == (uint32_t)(uintptr_t)(segment + 52));
+    assert(get32(resident + 14) == (uint32_t)(uintptr_t)(segment + 40));
+    assert(get32(resident + 18) == get32(resident + 14));
+    assert(get32(resident + 22) == (uint32_t)(uintptr_t)(memory.text.start + 8));
+    assert(get32(segment + 48) == (uint32_t)(uintptr_t)memory.data.start);
+    assert(!strcmp((char*)segment + 40, "test"));
+    free(block);
 }
 
 static void checkElf(uint32_t address)
@@ -468,6 +590,50 @@ static void checkKernel(void)
     assert(!module.image.allocation);
 }
 
+static void checkFastBank(void)
+{
+    enum { MIB = 1024 * 1024 };
+    struct BootMemory memory = {0};
+    struct FastBank bank;
+
+    assert(!planFastBank(&memory, 128 * MIB, 256 * MIB, &bank));
+    memory.text.used = 5 * MIB;
+    memory.data.used = 2 * MIB - 1024;
+    assert(planMemory(&memory, 1));
+    assert(!planFastBank(&memory, 0, 128 * MIB, &bank));
+    assert(!planFastBank(&memory, 256 * MIB, 512 * MIB, &bank));
+    assert(!planFastBank(&memory, 0xf0000000U, UINT32_MAX, &bank));
+    assert(!planFastBank(&memory, 240 * MIB, 520 * MIB, &bank));
+    assert(!planFastBank(&memory, 128 * MIB, 160 * MIB, &bank));
+    assert(planFastBank(&memory, 128 * MIB + 8, 201 * MIB + 1, &bank));
+    assert(bank.lower == 136 * MIB && bank.text == 144 * MIB && bank.upper == 201 * MIB);
+    assert(bank.kernel_size == 14 * MIB && bank.page_size == 33 * MIB);
+    assert(planFastBank(&memory, 240 * MIB, 700 * MIB, &bank));
+    assert(bank.lower == 512 * MIB && bank.text == 520 * MIB && bank.upper == 640 * MIB);
+    assert(bank.kernel_size == 30 * MIB && bank.page_size == 80 * MIB);
+
+    memory = (struct BootMemory){0};
+    memory.text.used = 5 * MIB;
+    memory.data.used = 9 * MIB - 1024;
+    assert(planMemory(&memory, 1));
+    assert(planFastBank(&memory, 128 * MIB, 192 * MIB, &bank));
+    assert(bank.kernel_size == 23 * MIB && bank.page_size == 16 * MIB);
+
+    // The hash table still needs all seven low HTABORG bits clear when
+    // the executable BAT is smaller than the table.
+    for (uint32_t text = MIB / 2; text <= 8 * MIB; text *= 2) {
+        memory = (struct BootMemory){0};
+        memory.text.used = text - 1;
+        assert(planMemory(&memory, 1));
+        assert(memory.text.capacity == text);
+
+        assert(planFastBank(&memory, 128 * MIB + 8, 201 * MIB, &bank));
+        assert(bank.lower == 136 * MIB && bank.text == 144 * MIB);
+        assert(bank.text + text + memory.data.capacity + bank.kernel_size + bank.page_size == bank.upper);
+        assert(!planFastBank(&memory, 128 * MIB + 8, 160 * MIB + text, &bank));
+    }
+}
+
 int main(void)
 {
     checkLayout("LABEL Other\nEXEC ignored\n\nLABEL Main\r\nEXEC My Kernel\r\n; comment\n"
@@ -480,9 +646,12 @@ int main(void)
     checkLayout("LABEL Other\nEXEC x", "Main", false);
     checkElf(0);
     checkElf(0x1000000);
+    checkResidentElf();
     checkKernel();
     checkHunk();
     checkModules();
+    checkDataModule();
     checkMemory();
+    checkFastBank();
     return 0;
 }

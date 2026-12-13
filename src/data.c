@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-_Static_assert(sizeof(struct Resident) == 26, "Classic Resident layout required");
+_Static_assert(sizeof(struct Resident) == CLASSIC_RESIDENT_SIZE, "Classic Resident layout required");
 
 bool loadData(struct Module* module)
 {
@@ -14,8 +14,8 @@ bool loadData(struct Module* module)
         return false;
     }
 
-    size_t name_size = strlen(name) + 1;
-    size_t overhead = sizeof(struct Resident) + name_size + 1;
+    size_t length = strlen(name);
+    size_t overhead = DATA_OVERHEAD + length;
 
     if (module->size > UINT32_MAX - overhead) {
         return false;
@@ -36,9 +36,9 @@ bool loadData(struct Module* module)
     // Classic data modules carry their name and a NUL-terminated payload
     // immediately after the Resident. rt_Init points to data, never code.
     char* label = (char*)(resident + 1);
-    uint8_t* payload = (uint8_t*)label + name_size;
+    uint8_t* payload = (uint8_t*)label + length + 1;
 
-    memcpy(label, name, name_size);
+    memcpy(label, name, length + 1);
     memcpy(payload, module->bytes, module->size);
 
     resident->rt_MatchWord = RTC_MATCHWORD;

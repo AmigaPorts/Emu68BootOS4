@@ -7,6 +7,9 @@
 
 enum ImageFormat { IMAGE_ELF, IMAGE_HUNK, IMAGE_DATA };
 
+// Classic data modules contain a Resident, a terminated name and a terminated payload.
+enum { CLASSIC_RESIDENT_SIZE = 26, DATA_OVERHEAD = CLASSIC_RESIDENT_SIZE + 2 };
+
 struct Region {
     uint8_t* start;
     uint32_t used;
@@ -19,6 +22,14 @@ struct BootMemory {
     struct Region data;
     uint32_t alignment;
     uint32_t bytes;
+};
+
+struct FastBank {
+    uint32_t lower;
+    uint32_t text;
+    uint32_t upper;
+    uint32_t kernel_size;
+    uint32_t page_size;
 };
 
 struct Image {
@@ -40,6 +51,7 @@ struct Module {
     size_t size;
     struct Image image;
     struct BootMemory* memory;
+    bool data_only;
     char path[];
 };
 
@@ -102,12 +114,16 @@ struct Kernel {
 
 bool placeImage(struct BootMemory* memory, struct Image* image, uint32_t alignment);
 bool planMemory(struct BootMemory* memory, size_t entries);
+bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t upper, struct FastBank* bank);
 bool bindMemory(struct BootMemory* memory, void* block, uint32_t bytes);
 bool setChipMemory(struct BootArea* area, uint32_t lower, uint32_t upper);
 bool finishMemory(const struct BootMemory* memory, const struct Kernel* kernel);
 struct BootModule* reserveTable(struct BootMemory* memory, size_t count);
 
 bool readLayout(FILE* file, const char* label, struct Layout* layout);
+bool needsDeviceTree(const struct Layout* layout);
+bool appendDeviceTree(struct Layout* layout, void* resource);
+bool appendDataModule(struct Layout* layout, const char* name, const void* bytes, size_t size);
 bool prepareModules(struct Layout* layout, struct BootArea* area);
 void freeLayout(struct Layout* layout);
 bool loadElf(struct Module* module);

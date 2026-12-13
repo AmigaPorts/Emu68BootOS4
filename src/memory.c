@@ -115,13 +115,73 @@ bool planMemory(struct BootMemory* memory, size_t entries)
     return true;
 }
 
+// HAL_reset maps low memory and I/O separately. The early kernel, including
+// the MMU workspace preceding its instructions, must fit in one data BAT.
+bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t upper, struct FastBank* bank)
+{
+    enum { MIB = 1024 * 1024, BAT = 128 * MIB, HASH_TABLE = 8 * MIB };
+
+    if (!memory->bytes || !bank || lower >= upper) {
+        return false;
+    }
+
+    uint32_t text = memory->text.capacity;
+    uint32_t data = memory->rodata.capacity + memory->data.capacity;
+    if (data >= BAT) {
+        return false;
+    }
+
+    // The Classic HAL reserves 256..512 MiB for executable mappings.
+    // Intersect each remaining BAT with this actual Exec free chunk.
+    for (uint32_t base = BAT; base < 0xf0000000U && base < upper; base += BAT) {
+        if (base + BAT <= lower || (base >= 256 * MIB && base < 512 * MIB)) {
+            continue;
+        }
+
+        // HAL_SetupMMU places the hash table directly before the text.
+        // SDR1 requires alignment to the table size even for a small BAT.
+        uint32_t start;
+        if (!roundUp(lower > base ? lower : base, HASH_TABLE, &start)) {
+            return false;
+        }
+
+        uint32_t end = (upper < base + BAT ? upper : base + BAT) & ~(GRANULE - 1U);
+        if (start >= end || end - start <= HASH_TABLE + text) {
+            continue;
+        }
+
+        // Classic uses a 16 or 32 MiB data and kernel pool. For large
+        // module sets it rounds twice the data requirement up to a power of two.
+        uint32_t pool = end - start >= 90 * MIB ? 32 * MIB : 16 * MIB;
+        if (data > pool / 7) {
+            pool = MIB;
+            while (pool < 2 * data) {
+                pool *= 2;
+            }
+        }
+
+        uint32_t available = end - start - HASH_TABLE - text;
+        if (available > pool) {
+            *bank = (struct FastBank){start, start + HASH_TABLE, end, pool - data, available - pool};
+            return true;
+        }
+    }
+
+    return false;
+}
+
 bool bindMemory(struct BootMemory* memory, void* block, uint32_t bytes)
 {
-    if (!block || !memory->bytes || bytes < memory->bytes || memory->text.start) {
+    if (!block || !memory->bytes || memory->text.start) {
         return false;
     }
 
     uintptr_t padding = -(uintptr_t)block & (memory->alignment - 1);
+    uint32_t payload = memory->bytes - (memory->alignment - 1);
+    if (bytes < payload + padding) {
+        return false;
+    }
+
     memory->text.start = (uint8_t*)block + padding;
     memory->rodata.start = memory->text.start + memory->text.capacity;
     memory->data.start = memory->rodata.start + memory->rodata.capacity;

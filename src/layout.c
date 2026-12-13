@@ -94,6 +94,78 @@ static struct Module* newModule(const char* path)
     return module;
 }
 
+static const char* moduleName(const char* path)
+{
+    const char* name = path;
+
+    for (; *path; ++path) {
+        if (*path == '/' || *path == ':') {
+            name = path + 1;
+        }
+    }
+
+    return name;
+}
+
+bool needsDeviceTree(const struct Layout* layout)
+{
+    bool requested = false;
+
+    for (const struct Module* module = layout->first; module; module = module->next) {
+        const char* name = moduleName(module->path);
+        if (!strcasecmp(name, "emu68.dtb")) {
+            return false;
+        }
+
+        if (!strcasecmp(name, "devicetree.resource.kmod")) {
+            requested = true;
+        }
+    }
+
+    return requested;
+}
+
+bool appendDataModule(struct Layout* layout, const char* name, const void* bytes, size_t size)
+{
+    if (!layout || !layout->kernel || layout->kernel->memory || layout->table || !name || !*name ||
+        moduleName(name) != name || !bytes || !size) {
+        return false;
+    }
+
+    size_t length = strlen(name);
+    if (length >= sizeof(layout->table->name) || size > UINT32_MAX - length - DATA_OVERHEAD ||
+        !strcasecmp(moduleName(layout->kernel->path), name)) {
+        return false;
+    }
+
+    // Classic data Residents are looked up by file part, regardless of volume.
+    struct Module** tail = &layout->first;
+    while (*tail) {
+        if (!strcasecmp(moduleName((*tail)->path), name)) {
+            return false;
+        }
+
+        tail = &(*tail)->next;
+    }
+
+    struct Module* module = newModule(name);
+    if (!module) {
+        return false;
+    }
+
+    module->bytes = malloc(size);
+    if (!module->bytes) {
+        free(module);
+        return false;
+    }
+
+    memcpy(module->bytes, bytes, size);
+    module->size = size;
+    module->data_only = true;
+    *tail = module;
+    return true;
+}
+
 void freeLayout(struct Layout* layout)
 {
     struct Module* module = layout->first;

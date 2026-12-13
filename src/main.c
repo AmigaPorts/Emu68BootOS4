@@ -11,6 +11,10 @@ static const char version[] __attribute__((used)) = VERSION_STRING;
 
 static bool readModule(struct Module* module)
 {
+    if (module->data_only) {
+        return module->bytes && module->size;
+    }
+
     FILE* file = fopen(module->path, "rb");
 
     if (!file) {
@@ -35,6 +39,10 @@ static bool readModule(struct Module* module)
 
 static bool loadModule(struct Module* module)
 {
+    if (module->data_only) {
+        return loadData(module);
+    }
+
     if (module->size >= 4 && !memcmp(module->bytes, "\x00\x00\x03\xf3", 4)) {
         return loadHunk(module);
     }
@@ -84,7 +92,33 @@ static bool discoverChipMemory(struct BootArea* area)
     return found;
 }
 
-static bool stage(struct Layout* layout, const char* command_line)
+static bool reserveFastBank(const struct BootMemory* memory, struct FastBank* bank)
+{
+    const UWORD required = MEMF_FAST | MEMF_PUBLIC;
+    bool reserved = false;
+
+    Forbid();
+    for (struct MemHeader* header = (struct MemHeader*)SysBase->MemList.lh_Head; header->mh_Node.ln_Succ && !reserved;
+         header = (struct MemHeader*)header->mh_Node.ln_Succ) {
+        if ((header->mh_Attributes & required) != required) {
+            continue;
+        }
+
+        for (struct MemChunk* chunk = header->mh_First; chunk; chunk = chunk->mc_Next) {
+            uint32_t lower = (uintptr_t)chunk;
+            if (chunk->mc_Bytes <= UINT32_MAX - lower && planFastBank(memory, lower, lower + chunk->mc_Bytes, bank) &&
+                AllocAbs(bank->upper - bank->lower, (APTR)bank->lower)) {
+                reserved = true;
+                break;
+            }
+        }
+    }
+    Permit();
+
+    return reserved;
+}
+
+static bool stage(struct Layout* layout, const struct FastBank* bank, const char* command_line)
 {
     struct Module* kernel = layout->kernel;
     struct Kernel symbols;
@@ -147,6 +181,11 @@ static bool stage(struct Layout* layout, const char* command_line)
         return false;
     }
 
+    write32(symbols.boot_area->kernel_memory_size, bank->kernel_size);
+    write32(symbols.boot_area->page_size, bank->page_size);
+
+    printf("Fast RAM: %08lx..%08lx, kernel %lu KiB, paging %lu KiB\n", (unsigned long)bank->lower,
+        (unsigned long)bank->upper - 1, (unsigned long)bank->kernel_size / 1024, (unsigned long)bank->page_size / 1024);
     printf("Text %lu KiB, read-only %lu KiB, data %lu KiB\n", (unsigned long)memory->text.capacity / 1024,
         (unsigned long)memory->rodata.capacity / 1024, (unsigned long)memory->data.capacity / 1024);
     printf("Loaded %u modules (%u ELF, %u HUNK, %u data).\n", elf + hunk + data, elf, hunk, data);
@@ -177,17 +216,21 @@ int main(int argc, char** argv)
 
     if (!valid) {
         printf("Invalid or missing configuration '%s' in %s\n", label, argv[1]);
+    } else if (needsDeviceTree(&layout) && !appendDeviceTree(&layout, OpenResource("devicetree.resource"))) {
+        puts("Cannot prepare emu68.dtb from devicetree.resource");
+        valid = false;
     } else {
         printf("Emu68BootOS4 checking %s\n", label);
         valid = measure(&layout);
         if (valid) {
-            uint32_t size = layout.memory.bytes;
-            void* block = AllocMem(size, MEMF_FAST | MEMF_PUBLIC | MEMF_CLEAR);
-            if (block) {
-                valid = bindMemory(&layout.memory, block, size) && stage(&layout, command_line);
-                FreeMem(block, size);
+            struct FastBank bank;
+            if (reserveFastBank(&layout.memory, &bank)) {
+                uint32_t payload = bank.upper - bank.text - bank.kernel_size - bank.page_size;
+                memset((void*)bank.text, 0, payload);
+                valid = bindMemory(&layout.memory, (void*)bank.text, payload) && stage(&layout, &bank, command_line);
+                FreeMem((APTR)bank.lower, bank.upper - bank.lower);
             } else {
-                printf("Cannot reserve %lu bytes of Fast RAM\n", (unsigned long)size);
+                puts("No contiguous Fast RAM bank fits the Classic memory layout");
                 valid = false;
             }
         }
