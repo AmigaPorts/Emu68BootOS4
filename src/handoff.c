@@ -11,6 +11,20 @@ _Static_assert(sizeof(Emu68Handoff) && sizeof(Emu68Handoff) % 4 == 0, "Invalid P
 
 APTR PowerPCBase;
 
+static volatile UBYTE ppcReady;
+static volatile UBYTE m68kStopped;
+
+// OS4 takes over Chip RAM, including the 68k exception vectors and Exec data.
+// Do not return to Exec or use its stack once the PPC has been released.
+static void stopM68k(void)
+{
+    __asm__ volatile ("move.w #0x2700,%%sr" : : : "memory");
+    m68kStopped = 1;
+    for (;;) {
+        __asm__ volatile ("stop #0x2700" : : : "memory");
+    }
+}
+
 bool openPowerPC(void)
 {
     PowerPCBase = OpenLibrary(POWERPCNAME, 15);
@@ -28,14 +42,24 @@ void startPowerPC(uint8_t* resetVector)
 {
     struct PPCArgs args = {0};
     args.PP_Code = Emu68Handoff;
-    args.PP_Flags = PPF_LINEAR;
+    args.PP_Flags = PPF_LINEAR | PPF_ASYNC;
     args.PP_Regs[0] = (ULONG)PowerPCBase;
     args.PP_Regs[1] = (ULONG)resetVector;
+    args.PP_Regs[2] = (ULONG)&ppcReady;
+    args.PP_Regs[3] = (ULONG)&m68kStopped;
 
     puts("Starting AmigaOS 4 Classic...");
     fflush(stdout);
     CacheClearU();
     LONG result = RunPPC(&args);
+    if (result != PPERR_SUCCESS) {
+        printf("Cannot start PowerPC handoff (%ld)\n", result);
+        return;
+    }
 
-    printf("PowerPC handoff returned unexpectedly (%ld)\n", result);
+    // Keep 68k scheduling and interrupts available while powerpc.library
+    // creates its task. Only the supervisor entry can authorize the takeover.
+    while (!ppcReady) {
+    }
+    Supervisor((APTR)stopM68k);
 }
