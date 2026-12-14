@@ -13,7 +13,7 @@ CPMDeclarePackage(CMakeAmigaCommon
 )
 # Public 68k device tree API
 CPMDeclarePackage(devicetree.resource
-  GIT_TAG 1ac2bbe29a1d318e8d32ecc0bc9fde1f7e5245bd
+  GIT_TAG 84fe330ef7a975407008ab3652f08fd4e96e0786
   GITHUB_REPOSITORY AmigaPorts/devicetree.resource
   EXCLUDE_FROM_ALL YES
 )
@@ -23,6 +23,14 @@ CPMDeclarePackage(PowerPCSDK
   NAME PowerPCSDK
   GITHUB_REPOSITORY michalsc/powerpc.library
   GIT_TAG 65a35378e26111dbb28f9268b54925c5633ed2b6
+  GIT_SUBMODULES ""
+  DOWNLOAD_ONLY YES
+)
+
+CPMDeclarePackage(NeptuneSDK
+  NAME NeptuneSDK
+  GITHUB_REPOSITORY AmigaPorts/neptune-usb-stack
+  GIT_TAG 1da6ff35a9aeb9f52ad9c8baced90ef2e11b090e
   GIT_SUBMODULES ""
   DOWNLOAD_ONLY YES
 )

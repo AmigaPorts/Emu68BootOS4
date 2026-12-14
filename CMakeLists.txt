@@ -40,7 +40,15 @@ target_compile_options(Emu68BootOS4 PRIVATE -mcrt=nix20 -Os -Wall -Wextra -Werro
 target_link_options(Emu68BootOS4 PRIVATE -mcrt=nix20 -s)
 
 if(PPC_HANDOFF_DIR)
-    target_sources(Emu68BootOS4 PRIVATE src/handoff.c "${PPC_HANDOFF_DIR}/Emu68Handoff.h")
+    if(NOT TARGET neptune)
+        CPMAddPackage(NAME NeptuneSDK DOWNLOAD_ONLY YES)
+        file(RELATIVE_PATH NEPTUNE_SFD "${CMAKE_CURRENT_SOURCE_DIR}" "${NeptuneSDK_SOURCE_DIR}/neptune.library/neptune.sfd")
+        sfdc(${NEPTUNE_SFD})
+        target_include_directories(neptune INTERFACE "${NeptuneSDK_SOURCE_DIR}/include")
+    endif()
+
+    target_link_libraries(Emu68BootOS4 PRIVATE neptune)
+    target_sources(Emu68BootOS4 PRIVATE src/handoff.c src/usb.c "${PPC_HANDOFF_DIR}/Emu68Handoff.h")
     target_include_directories(Emu68BootOS4 PRIVATE "${PPC_HANDOFF_DIR}" "${PowerPCSDK_SOURCE_DIR}/include")
     target_compile_definitions(Emu68BootOS4 PRIVATE ENABLE_PPC_HANDOFF)
 endif()

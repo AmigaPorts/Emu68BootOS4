@@ -8,6 +8,7 @@
 #ifdef ENABLE_PPC_HANDOFF
 bool openPowerPC(void);
 void closePowerPC(void);
+bool releaseUsb(void);
 void startPowerPC(uint8_t* resetVector);
 #endif
 

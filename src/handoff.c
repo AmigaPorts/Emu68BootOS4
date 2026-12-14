@@ -100,6 +100,11 @@ void startPowerPC(uint8_t* resetVector)
 
     puts("Starting AmigaOS 4 Classic...");
     fflush(stdout);
+    if (!releaseUsb()) {
+        puts("USB shutdown failed");
+        return;
+    }
+
     CacheClearU();
     LONG result = RunPPC(&args);
     if (result != PPERR_SUCCESS) {
