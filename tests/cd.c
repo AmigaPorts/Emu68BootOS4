@@ -15,8 +15,51 @@ static void checkFile(const char* path, bool external, int expected)
     }
 }
 
+static const struct Module* findModule(const struct Layout* layout, const char* path)
+{
+    for (const struct Module* module = layout->first; module; module = module->next) {
+        if (!strcmp(module->path, path)) {
+            return module;
+        }
+    }
+
+    return NULL;
+}
+
+static void checkInstallLayout(void)
+{
+    FILE* file = openCdFile("CD0:", "UT0:KickLayout-CD", true);
+    assert(file);
+    struct Layout layout = {0};
+    assert(readLayout(file, "Default", &layout));
+    fclose(file);
+
+    checkFile(layout.kernel->path, true, 'k');
+    assert(prepareCdBoot("CD0:", &layout));
+
+    // The 68k loader can read the disc even if OS4 lacks a driver to reopen it.
+    assert(findModule(&layout, "Kickstart/CDFileSystem"));
+    assert(findModule(&layout, "Kickstart/diskboot.kmod"));
+    assert(findModule(&layout, "UT0:sata.device.kmod"));
+    assert(findModule(&layout, "UT0:PCDisplay.kmod"));
+    assert(findModule(&layout, "UT0:VirtioMonitor.kmod"));
+
+    const struct Module* config = findModule(&layout, "UT0:diskboot.config");
+    assert(config);
+    file = openCdFile("CD0:", config->path, true);
+    assert(file);
+    char line[64];
+    assert(fgets(line, sizeof(line), file) && !strcmp(line, "sata.device 2 2\n"));
+    fclose(file);
+
+    const struct Module* device = findModule(&layout, "BootDevice");
+    assert(device && device->data_only && device->size == 4 && !memcmp(device->bytes, "CD0\n", 4));
+    freeLayout(&layout);
+}
+
 int main(void)
 {
+    checkInstallLayout();
     checkFile("Kickstart/kernel", false, 'k');
     checkFile("SYS:Kickstart/kernel", false, 'k');
     checkFile("CD0:System/Kickstart/kernel", false, 'k');

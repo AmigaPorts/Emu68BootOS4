@@ -16,6 +16,14 @@ if(AMIGAOS4 OR PPC_HANDOFF_DIR)
 endif()
 
 if(AMIGAOS4)
+    # Select explicitly for a PC KickLayout without Amiga custom chips.
+    set(profile_script "${CMAKE_CURRENT_SOURCE_DIR}/src/ppc/pc-display/profile.ld")
+    add_executable(PCDisplay.kmod EXCLUDE_FROM_ALL src/ppc/pc-display/profile.c)
+    target_compile_options(PCDisplay.kmod PRIVATE -O2 -ffreestanding -fno-builtin -fno-common -fno-pic -msdata=none
+        -fno-unwind-tables -fno-asynchronous-unwind-tables -Wall -Wextra -Werror)
+    target_link_options(PCDisplay.kmod PRIVATE -nostdlib -nostartfiles -Wl,--emit-relocs,-e,0 "-Wl,-T${profile_script}")
+    set_property(TARGET PCDisplay.kmod APPEND PROPERTY LINK_DEPENDS "${profile_script}")
+
     add_executable(Emu68Handoff src/ppc/handoff.c)
     target_include_directories(Emu68Handoff PRIVATE
         "${PowerPCSDK_SOURCE_DIR}/ppc/include" "${PowerPCSDK_SOURCE_DIR}/include")
@@ -68,4 +76,5 @@ add_aminet_readme_generator(Emu68BootOS4 "Emu68BootOS4.readme")
 
 install(FILES README.md LICENSE DESTINATION Emu68BootOS4)
 install(FILES examples/KickLayout-PC examples/KickLayout-CD DESTINATION Emu68BootOS4/examples)
+install(FILES examples/q35-cd/diskboot.config DESTINATION Emu68BootOS4/examples/q35-cd)
 install(TARGETS Emu68BootOS4 RUNTIME DESTINATION C)

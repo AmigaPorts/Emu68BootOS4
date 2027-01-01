@@ -21,6 +21,8 @@ trap 'rm -rf -- "$temp"' EXIT
 "${CC:-cc}" -std=c17 -Wall -Wextra -Werror -Iinclude/private \
     src/layout.c src/memory.c src/cd.c tests/cd.c -o "$temp/cd-test"
 (
+    cp examples/KickLayout-CD "$temp/UT0:KickLayout-CD"
+    cp examples/q35-cd/diskboot.config "$temp/UT0:diskboot.config"
     cd "$temp"
     mkdir -p CD0:System/Kickstart CD0:System/C CD0:System/S CD0:S CD0:Installation-Support
     touch CD0:S/Startup-Sequence CD0:System/S/Startup-Sequence CD0:System/S/User-Startup \
