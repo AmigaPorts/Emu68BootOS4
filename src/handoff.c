@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "loader.h"
+#include "handoff.h"
 #include <devices/newstyle.h>
 #include <devices/timer.h>
+#include <proto/dos.h>
 #include <proto/exec.h>
 #include <proto/powerpc.h>
 
@@ -14,7 +16,7 @@ _Static_assert(sizeof(Emu68Handoff) && sizeof(Emu68Handoff) % 4 == 0, "Invalid P
 APTR PowerPCBase;
 
 static volatile UBYTE ppcReady;
-static volatile UBYTE m68kStopped;
+static volatile UBYTE handoffState;
 
 // Query the running timer. Classic timer devices need not implement CMD_STOP.
 static bool canStopTimer(struct IOStdReq* io)
@@ -69,7 +71,7 @@ static void stopTimer(void)
 static void stopM68k(void)
 {
     __asm__ volatile ("move.w #0x2700,%%sr" : : : "memory");
-    m68kStopped = 1;
+    handoffState = HANDOFF_START;
     for (;;) {
         __asm__ volatile ("stop #0x2700" : : : "memory");
     }
@@ -96,15 +98,14 @@ void startPowerPC(uint8_t* resetVector)
     args.PP_Regs[0] = (ULONG)PowerPCBase;
     args.PP_Regs[1] = (ULONG)resetVector;
     args.PP_Regs[2] = (ULONG)&ppcReady;
-    args.PP_Regs[3] = (ULONG)&m68kStopped;
+    args.PP_Regs[3] = (ULONG)&handoffState;
 
+    // Create the PPC task while all 68k services are still available.
+    // It cannot enter the kernel until stopM68k releases it.
+    ppcReady = 0;
+    handoffState = HANDOFF_WAIT;
     puts("Starting AmigaOS 4 Classic...");
     fflush(stdout);
-    if (!releaseUsb()) {
-        puts("USB shutdown failed");
-        return;
-    }
-
     CacheClearU();
     LONG result = RunPPC(&args);
     if (result != PPERR_SUCCESS) {
@@ -112,9 +113,16 @@ void startPowerPC(uint8_t* resetVector)
         return;
     }
 
-    // Keep 68k scheduling and interrupts available while powerpc.library
-    // creates its task. Only the supervisor entry can authorize the takeover.
     while (!ppcReady) {
+        Delay(1);
+    }
+
+    if (!releaseUsb()) {
+        // The task still uses our entry code and the caller's PPCArgs.
+        handoffState = HANDOFF_CANCEL;
+        WaitForPPC(&args);
+        puts("USB shutdown failed");
+        return;
     }
 
     Forbid();
