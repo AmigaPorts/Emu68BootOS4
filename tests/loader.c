@@ -683,6 +683,17 @@ static void checkFastBank(void)
     version[sizeof("ELF\0$VER: kernel 53.7") - 1] = '1';
     assert(!classicBootBankRequired(&module));
 
+    // The Update 1 kernel can be supplied separately from the CD.
+    uint8_t update[] = "$other\0$VER: kernel 53.89 (28.11.2016) Classic PowerPC";
+    module.bytes = update;
+    module.size = sizeof("$other\0$VER: kernel 53.89") - 1;
+    assert(!classicBootBankRequired(&module));
+    module.size = sizeof(update);
+    memory.classic_boot_bank = classicBootBankRequired(&module);
+    assert(memory.classic_boot_bank);
+    assert(planFastBank(&memory, 144 * MIB, 1023 * MIB, &bank));
+    assert(bank.lower == 192 * MIB && bank.text == 200 * MIB && bank.upper == 256 * MIB);
+
     assert(planFastBank(&memory, 128 * MIB, 1024 * MIB, &bank));
     assert(bank.lower == 128 * MIB && bank.upper == 256 * MIB);
     assert(planFastBank(&memory, 144 * MIB, 1024 * MIB, &bank));

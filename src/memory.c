@@ -116,13 +116,16 @@ bool planMemory(struct BootMemory* memory, size_t entries)
     return true;
 }
 
-// The Final Edition Classic CD and extracted KickLayouts use the same
-// kernel. Select its memory constraints from the Amiga version string,
-// independently of the source device or layout name.
+// Both the Classic CD and Update 1 need an aligned Fast RAM bank.
+// Match the kernel itself, since an external layout can replace the CD kernel.
 bool classicBootBankRequired(const struct Module* kernel)
 {
-    static const char version[] = "VER: kernel 53.70 ";
-    const size_t length = sizeof(version) - 1;
+    static const char cd[] = "VER: kernel 53.70 ";
+    static const char update1[] = "VER: kernel 53.89 ";
+
+    _Static_assert(sizeof(cd) == sizeof(update1), "Classic kernel version lengths");
+
+    const size_t length = sizeof(cd) - 1;
     const uint8_t* bytes = kernel->bytes;
     size_t left = kernel->size;
 
@@ -132,7 +135,7 @@ bool classicBootBankRequired(const struct Module* kernel)
             break;
         }
 
-        if (!memcmp(tag + 1, version, length)) {
+        if (!memcmp(tag + 1, cd, length) || !memcmp(tag + 1, update1, length)) {
             return true;
         }
 
