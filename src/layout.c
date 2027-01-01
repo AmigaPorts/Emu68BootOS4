@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "bytes.h"
-#include "loader.h"
+#include "iso.h"
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -189,15 +189,39 @@ void freeLayout(struct Layout* layout)
 
 bool readLayout(FILE* file, const char* label, struct Layout* layout)
 {
+    return readLayoutRange(file, SIZE_MAX, label, layout);
+}
+
+bool readLayoutRange(FILE* file, size_t bytes, const char* label, struct Layout* layout)
+{
     struct Module** tail = &layout->first;
     bool selected = false;
     bool found = false;
     char line[1024];
 
-    while (fgets(line, sizeof(line), file)) {
-        if (!strchr(line, '\n') && !feof(file)) {
-            return false;
+    while (bytes) {
+        size_t used = 0;
+        while (bytes) {
+            int c = fgetc(file);
+            if (c == EOF) {
+                if (ferror(file) || (bytes != SIZE_MAX)) {
+                    return false;
+                }
+                bytes = 0;
+                break;
+            }
+            if (bytes != SIZE_MAX) {
+                --bytes;
+            }
+            if (c == '\n') {
+                break;
+            }
+            if (!c || used == sizeof(line) - 1) {
+                return false;
+            }
+            line[used++] = (char)c;
         }
+        line[used] = 0;
 
         char* key = line + strspn(line, " \t");
 

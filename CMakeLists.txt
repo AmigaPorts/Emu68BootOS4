@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.14.0)
-project(Emu68BootOS4 LANGUAGES C VERSION 0.2)
+project(Emu68BootOS4 LANGUAGES C VERSION 0.3)
 
 set(CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(CPM-init)
@@ -32,7 +32,7 @@ if(NOT TARGET devicetree)
     CPMGetPackage(devicetree.resource)
 endif()
 
-add_executable(Emu68BootOS4 src/main.c src/layout.c src/elf.c src/hunk.c src/memory.c src/data.c src/tree.c)
+add_executable(Emu68BootOS4 src/main.c src/iso.c src/layout.c src/elf.c src/hunk.c src/memory.c src/data.c src/tree.c)
 target_link_libraries(Emu68BootOS4 PRIVATE devicetree)
 target_include_directories(Emu68BootOS4 PRIVATE include/private)
 target_compile_definitions(Emu68BootOS4 PRIVATE VERSION_STRING="${VERSTRING}")

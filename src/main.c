@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "bytes.h"
-#include "loader.h"
+#include "iso.h"
 #include <exec/execbase.h>
 #include <exec/memory.h>
 #include <proto/exec.h>
@@ -11,7 +11,7 @@ static const char version[] __attribute__((used)) = VERSION_STRING;
 
 static bool readModule(struct Module* module)
 {
-    if (module->data_only) {
+    if (module->data_only || module->bytes) {
         return module->bytes && module->size;
     }
 
@@ -209,26 +209,39 @@ int main(int argc, char** argv)
 #endif
     }
 
-    if (argc < 2 || argc > 4) {
+    const char* iso = NULL;
+    if (argc >= 2 && !strcmp(argv[1], "--iso")) {
+        if (argc == 2) {
+            puts("Missing ISO filename");
+            return 20;
+        }
+        iso = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
+
+    if ((!iso && argc < 2) || argc > 4) {
         puts("Usage: Emu68BootOS4 [--boot] <KickLayout> [label [command-line]]");
+        puts("       Emu68BootOS4 [--boot] --iso image [KickLayout [label [command-line]]]");
         return 20;
     }
 
+    const char* path = argc >= 2 ? argv[1] : "Kickstart/KickLayout-A4000";
     const char* label = argc >= 3 ? argv[2] : "Default";
     const char* command_line = argc == 4 ? argv[3] : "";
-    FILE* file = fopen(argv[1], "r");
+    FILE* file = fopen(iso ? iso : path, "rb");
 
     if (!file) {
-        printf("Cannot open %s\n", argv[1]);
+        printf("Cannot open %s\n", iso ? iso : path);
         return 20;
     }
 
     struct Layout layout = {0};
-    bool valid = readLayout(file, label, &layout);
+    bool valid = iso ? readIsoLayout(file, path, label, &layout) : readLayout(file, label, &layout);
     fclose(file);
 
     if (!valid) {
-        printf("Invalid or missing configuration '%s' in %s\n", label, argv[1]);
+        printf("Cannot load configuration '%s' in %s\n", label, path);
 #ifdef ENABLE_PPC_HANDOFF
     } else if (boot && !openPowerPC()) {
         puts("Cannot open powerpc.library v15 or later");
