@@ -414,7 +414,9 @@ static bool kernelSymbols(const uint8_t* elf, const struct Section* sections, ui
 
                 section[k] = index;
                 address[k] = source->destination + (value - source->address);
-                if ((uintptr_t)address[k] & 3) {
+
+                // HAL_RODataSize is written bytewise and can be unaligned (Classic 53.89).
+                if (k != RO_SIZE && ((uintptr_t)address[k] & 3)) {
                     return false;
                 }
                 break;

@@ -3,6 +3,8 @@
 ; Mount the CD as CD0: in AmigaOS 3. Replace UT0: throughout with the
 ; partition containing this file, diskboot.config and the extra PPC drivers.
 ; Both systems need an ATAPI-capable sata.device. OS4 reopens the CD itself.
+; Set the single virtio-vga output to 1024x768 to match the CD's screen prefs.
+; Copy both PPC modules from the virtiogfx.card build to UT0: for this layout.
 ; Check with UT0:C/Emu68BootOS4 --cd CD0: UT0:KickLayout-CD
 ; Boot with UT0:C/Emu68BootOS4 --boot --cd CD0: UT0:KickLayout-CD
 ;
@@ -78,3 +80,5 @@ MODULE UT0:xhci.usbhcd
 MODULE UT0:hpet.timer.kmod
 MODULE UT0:sata.device.kmod
 MODULE UT0:virtiogfx.card
+; The read-only CD has no VirtIO monitor icon for LoadMonDrvs.
+MODULE UT0:VirtioMonitor.kmod

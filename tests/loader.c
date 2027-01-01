@@ -26,7 +26,7 @@ static void checkLayout(const char* text, const char* label, bool valid)
     fclose(file);
 }
 
-static void checkExample(const char* path)
+static void checkExample(const char* path, const char* last_module)
 {
     FILE* file = fopen(path, "r");
     assert(file);
@@ -45,7 +45,7 @@ static void checkExample(const char* path)
         last = last->next;
     }
 
-    assert(!strcmp(last->path, "UT0:virtiogfx.card"));
+    assert(!strcmp(last->path, last_module));
     freeLayout(&layout);
 }
 
@@ -205,7 +205,8 @@ static void checkMemory(void)
     assert((uint8_t*)reserveTable(&memory, 3) == first.data + 224);
 
     struct BootArea area = {0};
-    struct Kernel kernel = {.boot_area = &area, .rodata_size = first.rodata};
+    memset(first.rodata, 0xa5, 8);
+    struct Kernel kernel = {.boot_area = &area, .rodata_size = first.rodata + 2};
     assert(!setChipMemory(NULL, 0, 0x200000));
     assert(!setChipMemory(&area, 0x10008, 0x200000));
     assert(!setChipMemory(&area, 0, 0x10000));
@@ -219,7 +220,8 @@ static void checkMemory(void)
     assert(get32(area.text_low) == (uint32_t)(uintptr_t)first.start);
     assert(get32(area.text_size) == 512 * 1024);
     assert(get32(area.data_size) == 128 * 1024);
-    assert(get32(first.rodata) == 65536);
+    assert(get32(first.rodata + 2) == 65536);
+    assert(first.rodata[1] == 0xa5 && first.rodata[6] == 0xa5);
     assert(block[0] == 0xa5 && block[memory.bytes + 1] == 0xa5);
     free(block);
 
@@ -496,40 +498,45 @@ static void checkKernel(void)
 {
     // Both text and data start at zero in the Classic kernel's section headers.
     static const char names[] = "\0HAL_start\0HAL_BootArea\0reset_vector\0reset_vector_end\0"
-                                "HAL_serial_putchar\0HAL_serial_getchar\0BA_SIZE\0BA_CHIPHIGH";
-    uint8_t elf[396 + sizeof(names)] = {
-        127, 'E', 'L', 'F', 1, 2, 1, [17] = 2, [19] = 20, [23] = 1, [35] = 52, [41] = 52, [47] = 40, [49] = 5};
+                                "HAL_serial_putchar\0HAL_serial_getchar\0BA_SIZE\0HAL_RODataSize\0BA_CHIPHIGH";
+    uint8_t elf[460 + sizeof(names)] = {
+        127, 'E', 'L', 'F', 1, 2, 1, [17] = 2, [19] = 20, [23] = 1, [35] = 52, [41] = 52, [47] = 40, [49] = 6};
     uint8_t* text = elf + 92;
-    uint8_t* data = text + 40;
+    uint8_t* rodata = text + 40;
+    uint8_t* data = rodata + 40;
     uint8_t* symtab = data + 40;
     uint8_t* strtab = symtab + 40;
-    uint8_t* symbols = elf + 268;
+    uint8_t* symbols = elf + 316;
 
     put32(text + 4, 1);
     put32(text + 8, 6);
-    put32(text + 16, 252);
+    put32(text + 16, 292);
     put32(text + 20, 12);
+    put32(rodata + 4, 1);
+    put32(rodata + 8, 2);
+    put32(rodata + 16, 304);
+    put32(rodata + 20, 8);
     put32(data + 4, 8);
     put32(data + 8, 3);
-    put32(data + 16, 264);
+    put32(data + 16, 312);
     put32(data + 20, sizeof(struct BootArea));
     put32(symtab + 4, 2);
-    put32(symtab + 16, 268);
-    put32(symtab + 20, 128);
-    put32(symtab + 24, 4);
+    put32(symtab + 16, 316);
+    put32(symtab + 20, 144);
+    put32(symtab + 24, 5);
     put32(symtab + 36, 16);
     put32(strtab + 4, 3);
-    put32(strtab + 16, 396);
+    put32(strtab + 16, 460);
     put32(strtab + 20, sizeof(names));
-    memcpy(elf + 396, names, sizeof(names));
+    memcpy(elf + 460, names, sizeof(names));
 
     unsigned name = 1;
-    for (unsigned i = 1; i <= 7; ++i) {
+    for (unsigned i = 1; i <= 8; ++i) {
         uint8_t* symbol = symbols + 16 * i;
 
         put32(symbol, name);
         symbol[12] = 0x10;
-        symbol[15] = i == 2 ? 2 : 1;
+        symbol[15] = i == 2 ? 3 : 1;
         name += strlen(names + name) + 1;
     }
 
@@ -542,11 +549,17 @@ static void checkKernel(void)
     symbols[126] = 0xff;
     symbols[127] = 0xf1;
 
+    // Classic 53.89 puts HAL_RODataSize two bytes past a word boundary.
+    uint8_t* ro_size = symbols + 128;
+    put32(ro_size + 4, 2);
+    ro_size[15] = 2;
+
     struct Module module = {.bytes = elf, .size = sizeof(elf)};
     struct Kernel kernel = {0};
 
     assert(loadKernel(&module, &kernel));
-    assert((uint8_t*)kernel.boot_area == module.image.start + 12);
+    assert(kernel.rodata_size == module.image.rodata + 2);
+    assert((uint8_t*)kernel.boot_area == module.image.start + 20);
     assert(kernel.reset_vector == module.image.start + 4 && kernel.reset_size == 8);
 
     uint8_t* area = (uint8_t*)kernel.boot_area;
@@ -577,6 +590,20 @@ static void checkKernel(void)
     free(module.image.allocation);
     module.image = (struct Image){0};
 
+    put32(ro_size + 4, 6);
+    assert(!loadKernel(&module, &kernel));
+    put32(ro_size + 4, 4);
+    ro_size[15] = 1;
+    assert(!loadKernel(&module, &kernel));
+    ro_size[15] = 3;
+    assert(!loadKernel(&module, &kernel));
+    ro_size[15] = 2;
+    put32(symbols + 84, 2);
+    assert(!loadKernel(&module, &kernel));
+    put32(symbols + 84, 4);
+
+    // Kernels without HAL_RODataSize remain supported.
+    put32(symtab + 20, 128);
     put32(symbols + 116, 344);
     assert(!loadKernel(&module, &kernel));
     uint32_t size_name = get32(symbols + 112);
@@ -585,6 +612,7 @@ static void checkKernel(void)
     assert(!loadKernel(&module, &kernel));
     put32(symbols + 116, 40);
     assert(loadKernel(&module, &kernel));
+    assert(!kernel.rodata_size);
     free(module.image.allocation);
     module.image = (struct Image){0};
     put32(symbols + 112, size_name);
@@ -604,12 +632,12 @@ static void checkKernel(void)
     put32(data + 8, 2);
     assert(!loadKernel(&module, &kernel));
     put32(data + 8, 3);
-    put32(strtab + 20, name - 1);
+    put32(strtab + 20, size_name + strlen(names + size_name));
     assert(!loadKernel(&module, &kernel));
     put32(strtab + 20, sizeof(names));
     put32(symbols + 32, sizeof(names));
     assert(!loadKernel(&module, &kernel));
-    put32(symtab + 24, 5);
+    put32(symtab + 24, 6);
     assert(!loadKernel(&module, &kernel));
     assert(!module.image.allocation);
 }
@@ -696,8 +724,8 @@ static void checkFastBank(void)
 
 int main(void)
 {
-    checkExample("examples/KickLayout-PC");
-    checkExample("examples/KickLayout-CD");
+    checkExample("examples/KickLayout-PC", "UT0:virtiogfx.card");
+    checkExample("examples/KickLayout-CD", "UT0:VirtioMonitor.kmod");
     checkLayout("LABEL Other\nEXEC ignored\n\nLABEL Main\r\nEXEC My Kernel\r\n; comment\n"
                 "MODULE one ; inline\nMODULE\ttwo\n\nLABEL Last\nEXEC ignored",
         "main", true);
