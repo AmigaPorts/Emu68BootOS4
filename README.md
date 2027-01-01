@@ -16,6 +16,47 @@ When a layout includes `devicetree.resource.kmod`, the loader stages
 `emu68.dtb` from the running 68k `devicetree.resource`. An explicit
 `emu68.dtb` module takes precedence.
 
+## Boot the Classic installation CD
+
+Start AmigaOS 3 with PPC enabled and mount the Final Edition Classic disc
+as `CD0:`. In QEMU, attach the ISO as a read-only CD drive. No installed
+OS4 disk is required to start the installer.
+
+### Q35 with VirtIO VGA
+
+The tested setup uses a single 1024×768 VirtIO VGA display, an AHCI boot
+disk on unit 0 and the Classic CD on unit 1. It reached the Installation
+Utility from the 53.71 disc with kernel 53.70. Both versions of
+`sata.device` need ATAPI support.
+
+1. Install the loader as `UT0:C/Emu68BootOS4` on a dedicated AmigaOS 3
+   boot partition. Copy [KickLayout-CD](examples/KickLayout-CD) and the
+   installer [diskboot.config](examples/q35-cd/diskboot.config) to its root.
+   The line `sata.device 2 2` scans units 0 and 1 for optical media.
+   Keep any hard disk boot configuration separate.
+2. Copy the PPC modules listed with the `UT0:` prefix to that partition.
+   The loader archive does not include them. Replace `UT0:` throughout
+   the layout and commands if your partition has a different name.
+3. If the CD is not mounted yet, copy the AmigaOS 3 CD0 mount file to
+   `UT0:CD0`. Set `Device = sata.device`, `Unit = 1` and `SectorSize = 2048`.
+   With `L:CDFileSystem` available, run `C:Mount UT0:CD0`.
+4. Before Workbench, set the shell stack and run the preflight check.
+   If it passes, run the final command to boot the CD.
+
+```text
+Stack 131072
+UT0:C/Emu68BootOS4 --cd CD0: UT0:KickLayout-CD
+UT0:C/Emu68BootOS4 --boot --cd CD0: UT0:KickLayout-CD
+```
+
+At CDWelcome choose **Install**, then **Use Defaults** to open the wizard.
+
+`--cd` checks the installer files and supplies the OS4 boot device name.
+After handoff, OS4 must be able to reopen the disc through its own driver.
+`--iso` can read modules from an image file but cannot mount it for OS4.
+For an Amiga with a physical CD drive, use a Classic layout and an OS4
+driver for its controller. The Q35 layout is specific to PC hardware.
+
 ## Build
 
 First build the entry code in `amigadev/crosstools:ppc-amigaos`.
@@ -25,6 +66,11 @@ cmake -S . -B build-ppc -DPPC_CRT=custom -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_TOOLCHAIN_FILE=/opt/ppc-amigaos/lib/ppc-amigaos.cmake
 cmake --build build-ppc --target Emu68Handoff_header
 ```
+
+For the Q35 layouts, also run `cmake --build build-ppc --target PCDisplay.kmod`
+and copy `build-ppc/PCDisplay.kmod` to `UT0:`. This optional module filters
+the Classic chipset flags reported by `expansion.library` on PCs without
+Amiga custom chips. Leave it out on real Amigas.
 
 In the same checkout, use `amigadev/crosstools:m68k-amigaos`.
 Omit `PPC_HANDOFF_DIR` for a preflight-only build.
