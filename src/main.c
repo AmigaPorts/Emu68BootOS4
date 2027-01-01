@@ -1,21 +1,23 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "bytes.h"
+#include "cd.h"
 #include "iso.h"
 #include <exec/execbase.h>
 #include <exec/memory.h>
 #include <proto/exec.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 static const char version[] __attribute__((used)) = VERSION_STRING;
 
-static bool readModule(struct Module* module)
+static bool readModule(struct Module* module, const char* cd, bool external)
 {
     if (module->data_only || module->bytes) {
         return module->bytes && module->size;
     }
 
-    FILE* file = fopen(module->path, "rb");
+    FILE* file = cd ? openCdFile(cd, module->path, external) : fopen(module->path, "rb");
 
     if (!file) {
         return false;
@@ -54,7 +56,7 @@ static bool loadModule(struct Module* module)
     return loadData(module);
 }
 
-static bool measure(struct Layout* layout)
+static bool measure(struct Layout* layout, const char* cd, bool external)
 {
     size_t entries = 0;
     struct Module* module = layout->kernel;
@@ -62,7 +64,8 @@ static bool measure(struct Layout* layout)
     while (module) {
         module->memory = &layout->memory;
         bool kernel = module == layout->kernel;
-        if (!readModule(module) || !(kernel ? loadElf(module) : loadModule(module))) {
+        if (!readModule(module, cd, external) ||
+            !(kernel ? loadElf(module) : loadModule(module))) {
             printf("Cannot size %s\n", module->path);
             return false;
         }
@@ -71,6 +74,7 @@ static bool measure(struct Layout* layout)
         module = kernel ? layout->first : module->next;
     }
 
+    layout->memory.classic_boot_bank = classicBootBankRequired(layout->kernel);
     return planMemory(&layout->memory, entries);
 }
 
@@ -92,7 +96,7 @@ static bool discoverChipMemory(struct BootArea* area)
     return found;
 }
 
-static bool reserveFastBank(const struct BootMemory* memory, struct FastBank* bank)
+static bool reserveFastBank(const struct BootMemory* memory, struct FastBank* bank, bool lowOnly)
 {
     const UWORD required = MEMF_FAST | MEMF_PUBLIC;
     bool reserved = false;
@@ -106,6 +110,10 @@ static bool reserveFastBank(const struct BootMemory* memory, struct FastBank* ba
 
         for (struct MemChunk* chunk = header->mh_First; chunk; chunk = chunk->mc_Next) {
             uint32_t lower = (uintptr_t)chunk;
+            if (lowOnly && lower >= 0x10000000U) {
+                continue;
+            }
+
             if (chunk->mc_Bytes <= UINT32_MAX - lower && planFastBank(memory, lower, lower + chunk->mc_Bytes, bank) &&
                 AllocAbs(bank->upper - bank->lower, (APTR)bank->lower)) {
                 reserved = true;
@@ -220,16 +228,30 @@ int main(int argc, char** argv)
         argv += 2;
     }
 
+    const char* cd = NULL;
+    if (!iso && argc >= 2 && !strcmp(argv[1], "--cd")) {
+        if (argc < 4) {
+            puts("Specify the CD device and the Classic KickLayout for this machine");
+            return 20;
+        }
+        cd = argv[2];
+        argc -= 2;
+        argv += 2;
+    }
+
     if ((!iso && argc < 2) || argc > 4) {
         puts("Usage: Emu68BootOS4 [--boot] <KickLayout> [label [command-line]]");
+        puts("       Emu68BootOS4 [--boot] --cd CD0: <KickLayout> [label [command-line]]");
         puts("       Emu68BootOS4 [--boot] --iso image [KickLayout [label [command-line]]]");
         return 20;
     }
 
     const char* path = argc >= 2 ? argv[1] : "Kickstart/KickLayout-A4000";
     const char* label = argc >= 3 ? argv[2] : "Default";
-    const char* command_line = argc == 4 ? argv[3] : "";
-    FILE* file = fopen(iso ? iso : path, "rb");
+    const char* command_line = argc == 4 ? argv[3] : (cd ? "AllowBasepageAccess" : "");
+    bool external = cd && strchr(path, ':') && strncasecmp(path, "C:", 2) && strncasecmp(path, "SYS:", 4) &&
+        strncasecmp(path, cd, strlen(cd));
+    FILE* file = cd ? openCdFile(cd, path, external) : fopen(iso ? iso : path, "rb");
 
     if (!file) {
         printf("Cannot open %s\n", iso ? iso : path);
@@ -242,6 +264,8 @@ int main(int argc, char** argv)
 
     if (!valid) {
         printf("Cannot load configuration '%s' in %s\n", label, path);
+    } else if (cd && !prepareCdBoot(cd, &layout)) {
+        valid = false;
 #ifdef ENABLE_PPC_HANDOFF
     } else if (boot && !openPowerPC()) {
         puts("Cannot open powerpc.library v15 or later");
@@ -252,10 +276,11 @@ int main(int argc, char** argv)
         valid = false;
     } else {
         printf("Emu68BootOS4 checking %s\n", label);
-        valid = measure(&layout);
+        valid = measure(&layout, cd, external);
         if (valid) {
             struct FastBank bank;
-            if (reserveFastBank(&layout.memory, &bank)) {
+            bool low = layout.memory.classic_boot_bank && reserveFastBank(&layout.memory, &bank, true);
+            if (low || reserveFastBank(&layout.memory, &bank, false)) {
                 uint32_t payload = bank.upper - bank.text - bank.kernel_size - bank.page_size;
                 memset((void*)bank.text, 0, payload);
                 uint8_t* resetVector;

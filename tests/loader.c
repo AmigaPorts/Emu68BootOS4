@@ -26,9 +26,9 @@ static void checkLayout(const char* text, const char* label, bool valid)
     fclose(file);
 }
 
-static void checkExample(void)
+static void checkExample(const char* path)
 {
-    FILE* file = fopen("examples/KickLayout-PC", "r");
+    FILE* file = fopen(path, "r");
     assert(file);
 
     struct Layout layout = {0};
@@ -645,6 +645,33 @@ static void checkFastBank(void)
     assert(planFastBank(&memory, 144 * MIB, UINT32_MAX, &bank));
     assert(bank.upper == 0xf0000000U && bank.page_size == bank.upper - 192 * MIB);
 
+    uint8_t version[] = "ELF\0$VER: kernel 53.70 (16.10.2014) Classic PowerPC";
+    struct Module module = {.bytes = version, .size = sizeof(version)};
+    memory.classic_boot_bank = classicBootBankRequired(&module);
+    assert(memory.classic_boot_bank);
+    module.size = sizeof("ELF\0$VER: kernel 53.7") - 1;
+    assert(!classicBootBankRequired(&module));
+    module.size = sizeof(version);
+    version[sizeof("ELF\0$VER: kernel 53.7") - 1] = '1';
+    assert(!classicBootBankRequired(&module));
+
+    assert(planFastBank(&memory, 128 * MIB, 1024 * MIB, &bank));
+    assert(bank.lower == 128 * MIB && bank.upper == 256 * MIB);
+    assert(planFastBank(&memory, 144 * MIB, 1024 * MIB, &bank));
+    assert(bank.lower == 192 * MIB && bank.text == 200 * MIB && bank.upper == 256 * MIB);
+    assert(bank.page_size == 32 * MIB);
+    assert(!planFastBank(&memory, 224 * MIB, 1024 * MIB, &bank));
+    assert(planFastBank(&memory, 1040 * MIB, 1280 * MIB, &bank));
+    assert(bank.lower == 1152 * MIB && bank.upper == 1280 * MIB);
+
+    for (uint32_t lower = 128 * MIB; lower <= 192 * MIB; lower += MIB) {
+        assert(planFastBank(&memory, lower, 1024 * MIB, &bank));
+        assert(bank.lower >= lower && bank.upper <= 256 * MIB);
+        for (uint32_t block = 4096; block < bank.upper - bank.lower; block *= 2) {
+            assert((bank.lower ^ block) == bank.lower + block);
+        }
+    }
+
     memory = (struct BootMemory){0};
     memory.text.used = 5 * MIB;
     memory.data.used = 9 * MIB - 1024;
@@ -669,7 +696,8 @@ static void checkFastBank(void)
 
 int main(void)
 {
-    checkExample();
+    checkExample("examples/KickLayout-PC");
+    checkExample("examples/KickLayout-CD");
     checkLayout("LABEL Other\nEXEC ignored\n\nLABEL Main\r\nEXEC My Kernel\r\n; comment\n"
                 "MODULE one ; inline\nMODULE\ttwo\n\nLABEL Last\nEXEC ignored",
         "main", true);

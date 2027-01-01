@@ -2,6 +2,7 @@
 #include "bytes.h"
 #include "loader.h"
 #include <stdlib.h>
+#include <string.h>
 
 // Classic starts with one instruction BAT covering all executable sections.
 // The read-only and writable areas are sized in 64 KiB units.
@@ -115,6 +116,33 @@ bool planMemory(struct BootMemory* memory, size_t entries)
     return true;
 }
 
+// The Final Edition Classic CD and extracted KickLayouts use the same
+// kernel. Select its memory constraints from the Amiga version string,
+// independently of the source device or layout name.
+bool classicBootBankRequired(const struct Module* kernel)
+{
+    static const char version[] = "VER: kernel 53.70 ";
+    const size_t length = sizeof(version) - 1;
+    const uint8_t* bytes = kernel->bytes;
+    size_t left = kernel->size;
+
+    while (left > length) {
+        const uint8_t* tag = memchr(bytes, '$', left - length);
+        if (!tag) {
+            break;
+        }
+
+        if (!memcmp(tag + 1, version, length)) {
+            return true;
+        }
+
+        left -= (size_t)(tag - bytes) + 1;
+        bytes = tag + 1;
+    }
+
+    return false;
+}
+
 // HAL_reset maps low memory and I/O separately. The early kernel, including
 // the MMU workspace preceding its instructions, must fit in one data BAT.
 bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t upper, struct FastBank* bank)
@@ -129,6 +157,42 @@ bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t uppe
     uint32_t data = memory->rodata.capacity + memory->data.capacity;
     if (data >= BAT) {
         return false;
+    }
+
+    // With 53.70, ENV reached a null call with the kernel at $20800000.
+    // Keep the executable BAT in segment zero when available.
+    // Its buddy bitmap is bank-relative but the buddy lookup uses absolute
+    // addresses. Use the largest naturally aligned interval in this BAT.
+    if (memory->classic_boot_bank) {
+        uint32_t limit = upper < IO_BASE ? upper : IO_BASE;
+        uint32_t start = lower > BAT ? lower : BAT;
+        uint32_t largest = 0;
+        if (start < 2 * BAT) {
+            if (limit > 2 * BAT) {
+                limit = 2 * BAT;
+            }
+        } else if (start < 4 * BAT) {
+            start = 4 * BAT;
+        }
+
+        for (uint32_t alignment = 1U << 31; alignment >= HASH_TABLE; alignment >>= 1) {
+            uint32_t candidate;
+            if (roundUp(start, alignment, &candidate) && candidate < limit) {
+                uint32_t size = limit - candidate;
+                if (size > alignment) {
+                    size = alignment;
+                }
+                if (size > largest) {
+                    largest = size;
+                    lower = candidate;
+                }
+            }
+        }
+
+        if (!largest) {
+            return false;
+        }
+        upper = lower + largest;
     }
 
     // The Classic HAL reserves 256..512 MiB for executable mappings.

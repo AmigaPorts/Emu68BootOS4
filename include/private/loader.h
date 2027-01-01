@@ -29,6 +29,7 @@ struct BootMemory {
     struct Region data;
     uint32_t alignment;
     uint32_t bytes;
+    bool classic_boot_bank;
 };
 
 struct FastBank {
@@ -121,6 +122,7 @@ struct Kernel {
 
 bool placeImage(struct BootMemory* memory, struct Image* image, uint32_t alignment);
 bool planMemory(struct BootMemory* memory, size_t entries);
+bool classicBootBankRequired(const struct Module* kernel);
 bool planFastBank(const struct BootMemory* memory, uint32_t lower, uint32_t upper, struct FastBank* bank);
 bool bindMemory(struct BootMemory* memory, void* block, uint32_t bytes);
 bool setChipMemory(struct BootArea* area, uint32_t lower, uint32_t upper);
