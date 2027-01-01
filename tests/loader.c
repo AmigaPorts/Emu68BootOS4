@@ -240,7 +240,8 @@ static void checkHunk(void)
 {
     // Code points to data and BSS. Data points back to the code.
     const uint32_t words[] = {1011, 0, 3, 0, 2, 3, 1, 2, 1001, 3, 0x12340000, 0x00025678, 4, 1004, 1, 1, 2, 0, 1015,
-        0x00010002, 0x00080000, 1010, 1002, 1, 6, 1020, 0x00010000, 0, 1010, 1003, 2, 1010};
+        0x00010002, 0x00080000, 1010, 1002, 1, 6, 1020, 0x00010000, 0, 1010, 1003, 2, 1008,
+        2, 0x5f626173, 0x65000000, 0, 1, 0x656e6400, 8, 0, 1010};
     uint8_t bytes[sizeof(words)];
     for (size_t i = 0; i < sizeof(words) / 4; ++i) {
         put32(bytes + i * 4, words[i]);
@@ -272,7 +273,7 @@ static void checkHunk(void)
         unsigned word;
         uint32_t value;
     } invalid[] = {{0, 0}, {1, 1}, {2, 0}, {3, 1}, {4, 3}, {5, UINT32_MAX}, {8, 999}, {9, 4}, {15, 3}, {16, 9},
-        {19, 0x00010003}, {20, 0x00090000}, {31, 0}};
+        {19, 0x00010003}, {20, 0x00090000}, {31, 0}, {32, UINT32_MAX}, {36, 4}, {39, 1}, {40, 0}};
 
     for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
         unsigned word = invalid[i].word;

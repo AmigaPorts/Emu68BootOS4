@@ -9,6 +9,7 @@ enum {
     HUNK_DATA = 1002,
     HUNK_BSS = 1003,
     HUNK_RELOC32 = 1004,
+    HUNK_SYMBOL = 1008,
     HUNK_END = 1010,
     HUNK_HEADER = 1011,
     HUNK_DREL32 = 1015,
@@ -77,6 +78,28 @@ static bool relocate(struct Input* input, unsigned width, const struct Hunk* hun
     return !((before - input->left) & 2) || take(input, 2, &padding);
 }
 
+static bool skipSymbols(struct Input* input)
+{
+    // LoadSeg symbol records contain a padded name and one value.
+    // They describe the hunk and occupy no space in its loaded image.
+    uint32_t words;
+    while (take(input, 4, &words)) {
+        if (!words) {
+            return true;
+        }
+
+        if (words >= input->left / 4) {
+            return false;
+        }
+
+        size_t bytes = ((size_t)words + 1) * 4;
+        input->next += bytes;
+        input->left -= bytes;
+    }
+
+    return false;
+}
+
 static bool unpack(
     struct Input* input, struct Hunk* hunks, uint32_t count, struct Image* image, struct BootMemory* memory)
 {
@@ -130,6 +153,14 @@ static bool unpack(
 
             if (type == HUNK_END) {
                 break;
+            }
+
+            if (type == HUNK_SYMBOL) {
+                if (!skipSymbols(input)) {
+                    return false;
+                }
+
+                continue;
             }
 
             // Executables also use the historical DREL32 number for RELOC32SHORT.
