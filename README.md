@@ -22,6 +22,31 @@ Start AmigaOS 3 with PPC enabled and mount the Final Edition Classic disc
 as `CD0:`. In QEMU, attach the ISO as a read-only CD drive. No installed
 OS4 disk is required to start the installer.
 
+### PiStorm preflight
+
+Use the layout on the Classic CD that matches your Amiga. The supplied
+`examples/KickLayout-CD` is for Q35 PCs. A request for `UT0:` comes from
+that example.
+
+If the ISO is mounted as `FCD0:` and `CD0:` is unused, run
+`C:Assign CD0: FCD0:` for this check only. Skip the assign if the disc
+is already on `CD0:`.
+
+```text
+Stack 131072
+C:Emu68BootOS4 --cd CD0: Kickstart/KickLayout-A1200 Default
+```
+
+For an A4000 use `Kickstart/KickLayout-A4000`. A relative layout path
+starts in `CD0:System/`. An explicit path such as `SYS:MyLayout` opens
+the file on the running AmigaOS 3 system. Inside the layout, `SYS:` and
+`C:` still refer to the CD's System and System/C drawers.
+
+Preflight returns to the shell. OS4 needs its own driver to reopen the
+disc after handoff. An AmigaOS 3 assign or ISO mount cannot provide that
+access. Both layouts passed preflight in PiStorm16 QEMU. Booting the
+installer on PiStorm remains unverified.
+
 ### Q35 with VirtIO VGA
 
 The tested setup uses a single 1024×768 VirtIO VGA display, an AHCI boot
