@@ -15,6 +15,19 @@ static void checkFile(const char* path, bool external, int expected)
     }
 }
 
+static void checkLayoutPath(const char* device, const char* path, bool expected_external, int expected)
+{
+    bool external = !expected_external;
+    FILE* file = openCdLayout(device, path, &external);
+    assert(external == expected_external);
+    if (expected) {
+        assert(file && fgetc(file) == expected);
+        fclose(file);
+    } else {
+        assert(!file);
+    }
+}
+
 static const struct Module* findModule(const struct Layout* layout, const char* path)
 {
     for (const struct Module* module = layout->first; module; module = module->next) {
@@ -28,8 +41,9 @@ static const struct Module* findModule(const struct Layout* layout, const char* 
 
 static void checkInstallLayout(void)
 {
-    FILE* file = openCdFile("CD0:", "UT0:KickLayout-CD", true);
-    assert(file);
+    bool external = false;
+    FILE* file = openCdLayout("CD0:", "UT0:KickLayout-CD", &external);
+    assert(file && external);
     struct Layout layout = {0};
     assert(readLayout(file, "Default", &layout));
     fclose(file);
@@ -60,6 +74,14 @@ static void checkInstallLayout(void)
 int main(void)
 {
     checkInstallLayout();
+    checkLayoutPath("FCD0:", "SDH1:KickLayout-CD", false, 0);
+    checkLayoutPath("CD0:", "SDH1:KickLayout-CD", true, 'd');
+    checkLayoutPath("CD0:", "SYS:KickLayout-CD", true, 's');
+    checkLayoutPath("CD0:", "C:KickLayout-CD", true, 'c');
+    checkLayoutPath("CD0:", "KickLayout-CD", false, 'i');
+    checkLayoutPath("cd0:", "CD0:System/KickLayout-CD", false, 'i');
+    checkLayoutPath("CD0:", "KickLayout-Missing", false, 0);
+    checkFile("SYS:KickLayout-CD", true, 'i');
     checkFile("Kickstart/kernel", false, 'k');
     checkFile("SYS:Kickstart/kernel", false, 'k');
     checkFile("CD0:System/Kickstart/kernel", false, 'k');

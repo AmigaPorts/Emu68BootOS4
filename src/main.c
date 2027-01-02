@@ -7,7 +7,6 @@
 #include <proto/exec.h>
 #include <stdlib.h>
 #include <string.h>
-#include <strings.h>
 
 static const char version[] __attribute__((used)) = VERSION_STRING;
 
@@ -249,12 +248,13 @@ int main(int argc, char** argv)
     const char* path = argc >= 2 ? argv[1] : "Kickstart/KickLayout-A4000";
     const char* label = argc >= 3 ? argv[2] : "Default";
     const char* command_line = argc == 4 ? argv[3] : (cd ? "AllowBasepageAccess" : "");
-    bool external = cd && strchr(path, ':') && strncasecmp(path, "C:", 2) && strncasecmp(path, "SYS:", 4) &&
-        strncasecmp(path, cd, strlen(cd));
-    FILE* file = cd ? openCdFile(cd, path, external) : fopen(iso ? iso : path, "rb");
+    bool external = false;
+    FILE* file = cd ? openCdLayout(cd, path, &external) : fopen(iso ? iso : path, "rb");
 
     if (!file) {
-        printf("Cannot open %s\n", iso ? iso : path);
+        if (!cd) {
+            printf("Cannot open %s\n", iso ? iso : path);
+        }
         return 20;
     }
 

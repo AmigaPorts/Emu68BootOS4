@@ -33,6 +33,30 @@ static FILE* openFromRoot(const char* device, const char* prefix, const char* pa
     return fopen(full, "rb");
 }
 
+FILE* openCdLayout(const char* device, const char* path, bool* external)
+{
+    char name[16];
+    *external = false;
+    if (!cdName(device, name)) {
+        printf("Invalid --cd device %s (expected CD0:, CD1:, etc.)\n", device);
+        puts("For preflight only, assign an unused CD number to the mounted ISO.");
+        puts("OS4 needs its own driver to reopen the disc after handoff.");
+        return NULL;
+    }
+
+    // An explicit CLI path belongs to the caller. Only module references
+    // inside the layout use the Classic boot floppy's SYS: and C: assigns.
+    bool absolute = strchr(path, ':') != NULL;
+    *external = absolute && strncasecmp(path, device, strlen(device)) != 0;
+
+    FILE* file = absolute ? fopen(path, "rb") : openFromRoot(device, "System/", path);
+    if (!file) {
+        printf("Cannot open %s%s%s\n", absolute ? "" : device, absolute ? "" : "System/", path);
+    }
+
+    return file;
+}
+
 FILE* openCdFile(const char* device, const char* path, bool external)
 {
     char name[16];
@@ -64,6 +88,12 @@ bool prepareCdBoot(const char* device, struct Layout* layout)
     if (!cdName(device, name)) {
         return false;
     }
+
+#ifdef ENABLE_PPC_HANDOFF
+    if (!checkCdHardware(layout)) {
+        return false;
+    }
+#endif
 
     static const char* const files[] = {
         "S/Startup-Sequence", "System/S/Startup-Sequence", "System/S/User-Startup",

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MPL-2.0
 #include "loader.h"
+#include "cd.h"
 #include "handoff.h"
 #include <devices/newstyle.h>
 #include <devices/timer.h>
@@ -7,6 +8,7 @@
 #include <proto/exec.h>
 #include <proto/powerpc.h>
 #include <string.h>
+#include <strings.h>
 
 #define __NOLIBBASE__
 #include <proto/devicetree.h>
@@ -50,6 +52,25 @@ static bool hasPaula(void)
 
     DT_CloseKey(key);
     return found;
+}
+
+// Check the selected layout before AmigaDOS requests any PC driver volumes.
+bool checkCdHardware(const struct Layout* layout)
+{
+    if (!hasPaula()) {
+        return true;
+    }
+
+    for (const struct Module* module = layout->first; module; module = module->next) {
+        const char* name = (const char*)FilePart((CONST_STRPTR)module->path);
+        if (!strcasecmp(name, "apic.intc.kmod")) {
+            puts("This KickLayout requires a PC APIC. PiStorm uses Paula.");
+            puts("Select the CD's Kickstart/KickLayout-A1200 or Kickstart/KickLayout-A4000 as appropriate.");
+            return false;
+        }
+    }
+
+    return true;
 }
 
 // Query the running timer. Classic timer devices need not implement CMD_STOP.

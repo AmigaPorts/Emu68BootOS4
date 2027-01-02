@@ -28,6 +28,10 @@ trap 'rm -rf -- "$temp"' EXIT
     touch CD0:S/Startup-Sequence CD0:System/S/Startup-Sequence CD0:System/S/User-Startup \
         CD0:Installation-Support/startprefs.bat CD0:AmigaOS4.1-Installation
     printf k >CD0:System/Kickstart/kernel
+    printf i >CD0:System/KickLayout-CD
+    printf s >SYS:KickLayout-CD
+    printf c >C:KickLayout-CD
+    printf d >SDH1:KickLayout-CD
     printf a >CD0:System/C/ATA3.driver
     printf s >UT0:sata.device.kmod
     ./cd-test
