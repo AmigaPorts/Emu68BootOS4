@@ -6,6 +6,10 @@
 #include <proto/dos.h>
 #include <proto/exec.h>
 #include <proto/powerpc.h>
+#include <string.h>
+
+#define __NOLIBBASE__
+#include <proto/devicetree.h>
 
 // The generated binary contains only the position-independent PPC entry code.
 extern unsigned char Emu68Handoff[] __attribute__((aligned(4)));
@@ -17,6 +21,36 @@ APTR PowerPCBase;
 
 static volatile UBYTE ppcReady;
 static volatile UBYTE handoffState;
+static bool routePaula;
+
+// Only PiStorm has Amiga interrupt lines to hand over. A PC uses its
+// interrupt controller and must leave the 68k interrupt routing alone.
+static bool hasPaula(void)
+{
+    APTR DeviceTreeBase = OpenResource("devicetree.resource");
+    if (!DeviceTreeBase) {
+        return false;
+    }
+
+    APTR key = DT_OpenKey((CONST_STRPTR)"/emu68");
+    if (!key) {
+        return false;
+    }
+
+    bool found = false;
+    APTR property = DT_FindProperty(key, (CONST_STRPTR)"variant");
+    if (property) {
+        const char* name = (const char*)DT_GetPropValue(property);
+        ULONG size = DT_GetPropLen(property);
+        if (name && size && name[size - 1] == 0) {
+            found = !strcmp(name, "pistorm") || !strcmp(name, "pistorm16") ||
+                    !strcmp(name, "pistorm32lite");
+        }
+    }
+
+    DT_CloseKey(key);
+    return found;
+}
 
 // Query the running timer. Classic timer devices need not implement CMD_STOP.
 static bool canStopTimer(struct IOStdReq* io)
@@ -71,6 +105,20 @@ static void stopTimer(void)
 static void stopM68k(void)
 {
     __asm__ volatile ("move.w #0x2700,%%sr" : : : "memory");
+
+    if (routePaula) {
+        // Mask Paula before routing its level to the PPC. OS4 enables the
+        // sources it owns. Do not acknowledge pending requests in either CPU.
+        // JITCTRL2 bits 29 and 30 clear on writing one, bit 31 rings the PPC.
+        __asm__ volatile (
+            "move.w #0x7fff,0xdff09a\n\t"
+            ".word 0x4e7a,0x01e0\n\t"  // MOVEC JITCTRL2,D0
+            "andi.l #0x1fffffff,%%d0\n\t"
+            "ori.l #0x10000000,%%d0\n\t"  // JC2F_DISOWN_IPL
+            ".word 0x4e7b,0x01e0"  // MOVEC D0,JITCTRL2
+            : : : "d0", "cc", "memory");
+    }
+
     handoffState = HANDOFF_START;
     for (;;) {
         __asm__ volatile ("stop #0x2700" : : : "memory");
@@ -102,6 +150,7 @@ void startPowerPC(uint8_t* resetVector)
 
     // Create the PPC task while all 68k services are still available.
     // It cannot enter the kernel until stopM68k releases it.
+    routePaula = hasPaula();
     ppcReady = 0;
     handoffState = HANDOFF_WAIT;
     puts("Starting AmigaOS 4 Classic...");
