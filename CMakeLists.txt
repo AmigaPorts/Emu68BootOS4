@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MPL-2.0
 cmake_minimum_required(VERSION 3.14.0)
-project(Emu68BootOS4 LANGUAGES C VERSION 0.6)
+project(Emu68BootOS4 LANGUAGES C VERSION 0.7)
 
 set(CMAKE_MODULE_PATH "${PROJECT_SOURCE_DIR}/cmake")
 include(CPM-init)
