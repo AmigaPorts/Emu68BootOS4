@@ -69,6 +69,7 @@ MODULE Kickstart/massstorage.usbfd
 MODULE UT0:PCDisplay.kmod
 MODULE UT0:devicetree.resource.kmod
 MODULE UT0:interrupt.library.kmod
+MODULE UT0:apic.intc.kmod
 MODULE UT0:pcie.library.kmod
 MODULE UT0:hpet.timer.kmod
 MODULE UT0:sata.device.kmod

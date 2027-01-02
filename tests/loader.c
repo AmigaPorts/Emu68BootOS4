@@ -40,11 +40,20 @@ static void checkExample(const char* path, const char* last_module)
     assert(layout.first && !strcmp(layout.first->path, "Kickstart/petunia.library.kmod"));
     assert(needsDeviceTree(&layout));
 
-    const struct Module* last = layout.first;
-    while (last->next) {
-        last = last->next;
+    // Both Q35 layouts need the PC interrupt controller before PCI clients.
+    const char* const drivers[] = {
+        "UT0:interrupt.library.kmod", "UT0:apic.intc.kmod", "UT0:pcie.library.kmod", NULL
+    };
+    unsigned next = 0;
+    const struct Module* last = NULL;
+    for (const struct Module* module = layout.first; module; module = module->next) {
+        if (drivers[next] && !strcmp(module->path, drivers[next])) {
+            ++next;
+        }
+        last = module;
     }
 
+    assert(!drivers[next]);
     assert(!strcmp(last->path, last_module));
     freeLayout(&layout);
 }
